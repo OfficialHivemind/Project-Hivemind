@@ -451,6 +451,11 @@ class HudReader:
         # `_capacity_from`.
         self._capacity: str | None = None
         self.capacity_filled = 0      # reads the fallback completed
+        # THE FRAME OF A FAILED READ (telemetry/badreads.BadReadKeeper, or
+        # None): the first unreadable Pollen, unreadable Honey and no-HUD read
+        # of a run keep their frame and the text read. Look-only.
+        self.keeper: Any = None
+        self._looked: Any = None      # the frame the last read was made from
 
     def pollen(self) -> Reading:
         """The backpack, as `current/capacity`.
@@ -459,10 +464,27 @@ class HudReader:
         real fixture frame, `to_int` reads the Pollen pill "445,372/660,000" as
         445,372,660,000 because it simply drops the slash.
         """
-        return _health("pollen digits", self._read(self.pollen_region, fraction=True))
+        return self._kept("pollen", _health(
+            "pollen digits", self._read(self.pollen_region, fraction=True)))
 
     def honey(self) -> Reading:
-        return _health("honey digits", self._read(self.honey_region, fraction=False))
+        return self._kept("honey", _health(
+            "honey digits", self._read(self.honey_region, fraction=False)))
+
+    def _kept(self, counter: str, r: Reading) -> Reading:
+        """Hand a failed read's frame to the keeper; the reading is returned
+        untouched whatever the keeper does."""
+        if self.keeper is not None and r.state in (Read.UNREADABLE, Read.NO_HUD):
+            try:
+                if r.state is Read.NO_HUD:
+                    self.keeper.keep("no-hud", self._looked,
+                                     note=f"met while reading {counter}")
+                else:
+                    self.keeper.keep(f"{counter}-unreadable", self._looked,
+                                     r.text, r.score)
+            except Exception:
+                pass
+        return r
 
     # ---- internals --------------------------------------------------------
     def _frame(self):
@@ -475,6 +497,7 @@ class HudReader:
 
     def _read(self, region: tuple[int, int, int, int], fraction: bool) -> Reading:
         frame = self._frame()
+        self._looked = frame
         if frame is None:
             return Reading(Read.NO_FRAME)
         try:

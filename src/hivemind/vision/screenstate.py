@@ -310,7 +310,13 @@ def pollen_bar_fill(frame: "np.ndarray") -> float | None:
 HUD_TEXT_LUMA = 170
 HUD_BRIGHT_RANGE = (0.25, 0.70)
 MIN_POLLEN_GLYPHS = 5        # "0/660,000" is 9; the store page manages only 7
-SLASH_TALLER = 1.25          # slash is 16 px against digits at 11
+# 1.2, NOT 1.25. MEASURED 2026-12-14 on the Windows client, its first run with
+# the game: Pollen '605/13,107,071' is 14 glyphs, drawn smaller: digits 12 px,
+# slash 15. 15 > 12 x 1.25 is false by equality, so the bot claimed a hive and
+# then said "the game HUD did not appear" with it in plain view. At 1.2 both
+# of that run's frames pass; 74 non-game screens and 700 Linux game frames
+# answer as they did at 1.25 (690 of 700 in game, 689 before).
+SLASH_TALLER = 1.2           # slash is 16 px against digits at 11 (Linux); 15 against 12 (Windows, 14 glyphs)
 # RELATIVE to the digits, not an absolute pixel count. MEASURED: Bee Swarm
 # shrinks the Pollen text to fit more characters, so the same pill renders at
 # two different sizes:
@@ -430,8 +436,19 @@ def classify(frame: np.ndarray, templates: digits.TemplateSet | None = None,
         roi = frame[y:y + h, x:x + w]
         if roi.size:
             text, score = digits.read(roi, templates)
+            # A NUMBER WHERE HONEY IS DRAWN IS NOT ENOUGH: Pollen must read as
+            # "current/capacity" beside it. MEASURED 2026-12-14, the first run
+            # on a second account: its join ended on Roblox's home page, whose
+            # search box sits in the Honey pill's place; the magnifier read '0'
+            # at 0.558, the bot said "in game after 25s" and held walk keys on
+            # the home page looking for a hive. With Pollen asked for too: 0 of
+            # 47 saved non-game screens say IN_GAME (1 before), and 592 of 600
+            # live route frames still do (595 before).
             if digits.to_int(text) is not None and score >= 0.55:
-                return Screen.IN_GAME
+                px, py, pw, ph = hud_region(frame, POLLEN_REGION)
+                ptext, pscore = digits.read(frame[py:py + ph, px:px + pw], templates)
+                if digits.parse_fraction(ptext) is not None and pscore >= 0.55:
+                    return Screen.IN_GAME
 
     if find_modal(frame) is not None:
         return Screen.MODAL

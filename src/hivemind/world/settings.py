@@ -1851,6 +1851,10 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "the bot only goes to fields it knows you can enter. Left at 0 it "
          "farms the five starter fields until it learns your count another "
          "way. Raise it when you hatch more bees."),
+        # OFF HERE (the owner's rule of 19 Oct, U15b: every feature ships off) and ON
+        # IN THE FIRST-RUN PRESET (data/presets/safe-first-run.yaml, 14 Dec, his
+        # "it auto adjusts to people's progress"): hive.bees is asked once at
+        # first run and nothing else raises it as a hive grows.
         ("hive.read_bees", "Read the hive from the bee menu", "bool", False,
          "Opens the bee menu every few hours to count your bees. It does this "
          "on the hive pad with an empty bag, reads how many of each bee you "

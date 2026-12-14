@@ -256,3 +256,20 @@ def test_avast_is_warned_about(healthy, monkeypatch, tmp_path):
     assert "installed" in c.detail
     names = by_name(dw.environment())
     assert names["antivirus (Avast)"].status == doctor.WARN
+
+
+def test_the_marks_are_plain_ascii_where_the_reader_cannot_show_them():
+    """Measured 2026-12-14: piped through Windows PowerShell 5.1 (code page
+    437) every tick came out as three wrong characters."""
+    from hivemind.cli import doctor
+    assert doctor.wants_ascii("utf-8", False, 437, windows=True)        # the measured case
+    assert doctor.wants_ascii("cp1252", True, 1252, windows=True)       # cannot encode a tick
+    assert not doctor.wants_ascii("utf-8", True, 437, windows=True)     # a real console window
+    assert not doctor.wants_ascii("utf-8", False, 65001, windows=True)
+    assert not doctor.wants_ascii("utf-8", False, None, windows=False)  # Linux, piped
+    checks = [doctor.Check("environment", "Roblox", doctor.OK, "here"),
+              doctor.Check("environment", "memory", doctor.FAIL, "low", "close programs")]
+    text = doctor.plain(doctor.report(checks, family="arch"), "utf-8")
+    assert text.isascii() and "ok  Roblox" in text and "XX  memory" in text
+    assert "2 checks - 1 to fix - 0 warnings" in text
+    assert doctor.plain("5 — 6", "cp1252") == "5 — 6"         # only what cannot be shown

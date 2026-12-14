@@ -168,7 +168,12 @@ def report(frame, found: dict | None = None) -> tuple[bool, str]:
         elif d != (0, 0):
             off.append(f"the {ANCHOR_NAMES[anchor]} is {d[0]:+d},{d[1]:+d} px from its place")
     if pill is None:
-        off.append("the Honey pill's label was not found at any size")
+        # THE LIKELY CAUSES, SAID (14 Dec, the setup audit): the label is matched
+        # as the English word, and nothing else checks the game's language or
+        # what is drawn over the top of the picture.
+        off.append("the Honey pill's label was not found at any size (is the game in "
+                   "English, is Bee Swarm Simulator the game on screen, and is nothing "
+                   "covering the top of it?)")
     elif pill != PILL_W:
         off.append(f"the Honey pill is {pill} px wide, not {PILL_W} (the game's GUI is "
                    f"drawn at {pill / PILL_W:.0%}: set display scaling to 100%)")

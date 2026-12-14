@@ -143,6 +143,57 @@ Please also know:
   Windows) any full-screen app, the bot finishes its step and pauses. It
   never resumes by itself: press Resume when you are done.
 
+### Your account is not ours: what the bot works out, and what it needs from you
+
+Almost everything so far was measured on one late-game blue hive on one Linux
+PC. Yours will differ, and that is what this test is for.
+
+**It works these out by itself, so you set nothing:**
+
+- Your **bag size**: read off the screen at every check.
+- Your **bee count**: read from the bee menu as your hive grows, so new fields
+  open when you have the bees for them.
+- Your **items**: one is used only after the bot has opened your inventory and
+  counted it there.
+- What each **field is worth to your hive**: learned as it plays. Nothing is
+  copied from our account.
+- **Which hive slot is yours**: measured when it claims one.
+- Your **monitor**: any size gets a 1920x1080 game picture, or a plain line
+  saying why not.
+- Your **keyboard layout**: keys are sent by their position, so AZERTY or
+  QWERTZ should not matter. Not tried on one yet: tell us yours.
+- **Shift Lock, Camera Mode and Click to Move**: a wrong one stops the start
+  and says which.
+- The doctor names **Store Roblox, Avast, low memory and missing packages** in
+  plain words.
+
+**It needs these from you:**
+
+- **The game in English.** The Honey label is matched as the English word; in
+  another language the start says "Game screen layout" is off.
+- **Display scale 100%** on the screen Roblox is on. At 125% or 150% (most
+  laptops) the doctor warns and the screen check at Start is expected to say
+  "set display scaling to 100%". Nobody has run it on a real scaled screen
+  yet: if you have one, send us that line.
+- **Honest answers at first run** about your hive colour, your glider and your
+  gear. These are asked, not read. "Not sure" for the colour plays the blue
+  plan; a glider you do not have means flights that fall short.
+- **After new boots or a speed item**, tell us if walks stop short or overrun.
+  Walk speed is measured when it claims a hive, at most weekly.
+- **Do not cap the frame rate under 60.** Walks are timed, and were measured
+  at a high frame rate.
+- **Linux without a private server:** choose "a public server" (above). The
+  doctor does not catch this; the join fails later with a plain line.
+- **A small hive: stay on [Safe settings](#safe-settings).** Bosses, Vicious
+  Bee, the Ant Challenge and bug runs are off by default. A guarded field is
+  only learned to be dangerous by dying there.
+
+**Not tried on a real PC yet. If this is you, say so in your report:** a
+Windows user name with accented or non-English letters (tested 14 Dec on
+copies of the app, not on a real account of that name), Windows HDR, an
+NVIDIA card, Defender as your only antivirus, changed Roblox keybinds, and
+on Linux GNOME, Sway, X11 or a Steam Deck.
+
 ## Install on Windows
 
 The Windows alpha is not out yet. When it is, this is how the installer
@@ -166,6 +217,43 @@ Windows warns about any program it has not seen many times before. Click
 and may cover the setup window for a moment. That is normal: let the scan
 finish. If your antivirus is worried, every line of the code is public, and
 the Python inside is the Python Software Foundation's own signed program.
+
+**Getting past the warning, click by click** (Windows 11; the file was
+downloaded, so Windows marks it as from the internet):
+
+1. Double-click `Hivemind-Setup.exe`. A blue box says **"Windows protected
+   your PC"** and "Microsoft Defender SmartScreen prevented an unrecognised
+   app from starting." Its only button is **Don't run**.
+2. Click the small **More info** link under the text. The box now shows
+   `App: Hivemind-Setup.exe` and `Publisher: Unknown publisher`, and a second
+   button.
+3. Click **Run anyway**. The normal setup wizard opens. No admin password is
+   asked for.
+
+If there is no "More info" link, your PC is set to block unrecognised apps
+(Windows Security > App & browser control > Reputation-based protection, or
+a work/school PC's policy): Hivemind cannot be installed there until that is
+changed. Not seen on a tester's PC yet: tell us the exact words you got.
+
+**What an install does, measured** (14 December 2026, Windows 11, a PC with
+Avast and Microsoft Defender off; the installer was built on that PC, so
+Windows showed no SmartScreen box for it, and the steps above are Windows'
+standard ones, still to be confirmed on a downloaded copy):
+
+| step | result |
+|---|---|
+| install | 58 s, 273 MB in `%LOCALAPPDATA%\Programs\Hivemind`, no admin prompt |
+| antivirus (Avast) | the install and the app's check ran to the end; nothing was blocked (any pop-up it showed was not recorded) |
+| the app's own check (`--selftest`) | nine of nine lines "ok" |
+| `hivemind doctor` | "31 checks, 0 to fix, 3 warnings" (Avast's HTTPS scanning, low free memory, Graphics Quality not 10) |
+| uninstall | 5 s; the app folder and both shortcuts gone; `%LOCALAPPDATA%\Hivemind` (your settings) kept |
+| install again | settings and secrets unchanged, byte for byte |
+
+**With no game open.** "Test my setup" does not need Roblox open and does not
+look for one: it opens the game itself. Close your own Roblox first. If
+Roblox is not installed at all, its first line is
+`FAIL  Join the game: RuntimeError: Roblox is not installed: ...`; install
+Roblox from roblox.com/download (not the Microsoft Store) and test again.
 
 Where things go:
 
@@ -379,8 +467,9 @@ replace each secret.
   picture's size, reads Honey and Pollen, takes one short step, lets go of
   every key and closes the game. Each step says PASS or FAIL; a FAIL makes a
   debug bundle to send. Not yet tried on a tester's PC: tell us what it said.
-- **No setup window on Windows yet**, and the PC check (`hivemind doctor`) is
-  Linux only.
+- **No setup window on Windows yet.** The PC check (`hivemind doctor`) does
+  run on Windows (measured 14 December 2026), from the install folder:
+  `python\python.exe -m hivemind.cli.main doctor`.
 - **Only 1920x1080 is measured.** Start stops when the game picture is any
   other size. Other screen sizes, UI scales and keybinds are not supported yet. A screen smaller than 1920x1080 (a laptop, a Steam
   Deck) is untested on Linux.

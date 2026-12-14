@@ -9,6 +9,13 @@ import pytest
 import hivemind
 from hivemind.act import shoplook
 
+# The public repo ships none of the owner's screenshots (tools/export_public
+# EXCLUDE): a test that reads one skips there.
+needs_screenshots = pytest.mark.skipif(
+    not (__import__("pathlib").Path(hivemind.__file__).resolve().parents[2]
+         / "tests" / "fixtures" / "panels" / "ant_full.png").exists(),
+    reason="no screenshots in this copy")
+
 
 class Keys:
     def __init__(self, hold_back=()):
@@ -509,6 +516,7 @@ def test_a_bare_purchase_button_is_taken_with_the_price_line():
         assert shop.button_clicks() == []
 
 
+@needs_screenshots
 def test_a_windows_red_close_square_is_found_by_its_colours():
     import cv2
     from pathlib import Path
@@ -520,6 +528,7 @@ def test_a_windows_red_close_square_is_found_by_its_colours():
     assert shoplook.find_close_x(cv2.imread(str(fix / "inventory/use-glitter-dialog.png"))) is None
 
 
+@needs_screenshots
 def test_an_owned_items_dimmed_button_is_still_the_window():
     # MEASURED 2026-10-03: the Mountain Top Shop's browse stopped at the
     # Beekeeper's Boots, whose button is the teal "Equipped" -- three items in,
@@ -565,6 +574,7 @@ def test_browse_says_whether_it_came_round():
 
 
 @pytest.mark.skipif(shutil.which("tesseract") is None, reason="no tesseract here")
+@needs_screenshots
 def test_a_two_line_button_reads_as_one():
     # "Buy for 60,000,000" over "Honey": noise as one line, the price as a block
     from pathlib import Path
@@ -633,6 +643,7 @@ def test_a_survey_whose_walk_there_missed_waits_an_hour_not_six(tmp_path):
     assert "tried" in shoplook.not_due(path, "jelly_roll", six_h, clock=lambda: later)
 
 
+@needs_screenshots
 def test_a_panel_is_read_without_the_model_and_a_bad_timer_is_no_read():
     """Live need 2026-12-10: a new install has the vision model off."""
     import cv2
@@ -654,6 +665,7 @@ def test_a_panel_is_read_without_the_model_and_a_bad_timer_is_no_read():
     assert shoplook.panel_text(crop, run=lambda *a, **k: Out("d a")) == ""
 
 
+@needs_screenshots
 def test_panel_text_in_place_reads_a_banner_the_box_finder_loses(monkeypatch):
     """The Strawberry Dispenser's red banner on its red building: 64 visits
     without its timer. Read at the panel's fixed place it gives both."""
@@ -689,6 +701,7 @@ def test_run_farm_reads_the_panel_itself_when_the_model_gives_nothing():
     assert "not text.strip()" in body and "shoplook_mod.panel_text(crop)" in body
 
 
+@needs_screenshots
 def test_panel_text_keeps_a_count_that_is_no_timer_and_mends_a_timer_colon():
     """The Free Ant Pass Dispenser, 13 Dec: full ("10 or More") read as no
     panel, and "(1:59:56)" came back "(1.59:56)"."""
@@ -707,6 +720,7 @@ def test_panel_text_keeps_a_count_that_is_no_timer_and_mends_a_timer_colon():
     assert shoplook.panel_text(cv2.imread(str(here / "wealth.png")), run=lost) == ""
 
 
+@needs_screenshots
 def test_a_booster_timer_with_its_colon_lost_is_mended():
     """38 field booster panels read '(4456)' and were dropped; each was 44:5x."""
     import cv2

@@ -205,7 +205,10 @@ def run(start=None, say=print, bundle=None, moved=None, settings=None,
         ready = start(private=not chosen.public, server=chosen.server,
                       row_name=chosen.name)
     except Exception as exc:
-        step("Join the game", False, f"{type(exc).__name__}: {exc}",
+        # A RuntimeError here is our own sentence ("Roblox is not installed:
+        # ..."), so it is said as it is; anything else keeps its type's name.
+        step("Join the game", False,
+             str(exc) if type(exc) is RuntimeError else f"{type(exc).__name__}: {exc}",
              "run 'hivemind doctor' and fix what it lists")
         return done()
     try:

@@ -429,6 +429,12 @@ def panel_text(crop, run=None) -> str:
     words = (raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)).split()
     if words and len(words[0]) == 1:            # the key's own letter, "E"
         words = words[1:]
+    # A "10" READ AS LETTERS. MEASURED 2026-12-14 on Windows (the installer's
+    # tesseract 5.4.0, the same afr model): tests/fixtures/panels/ant_full.png
+    # came back "You Already Have lO or More Ant Passes", so a full Free Ant
+    # Pass Dispenser was no errand's `full` there. Only a word that is exactly
+    # l or I then O or 0: no panel says "IO".
+    words = ["10" if re.fullmatch(r"[lI][O0]", w) else w for w in words]
     text = " ".join(words)
     if sum(1 for w in words if sum(c.isalpha() for c in w) >= 3) < 2:
         return ""

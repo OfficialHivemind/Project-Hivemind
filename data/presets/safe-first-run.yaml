@@ -39,7 +39,7 @@ economy.wind_shrine: false
 economy.beesmas: false
 economy.auto_jelly_off: 'off'
 hive.follow_plan: false
-hive.read_bees: false
+hive.read_bees: true
 eggs.save_diamond: true
 combat.bosses: false
 combat.mobs: false

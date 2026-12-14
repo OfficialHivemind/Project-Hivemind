@@ -77,6 +77,24 @@ def _data() -> None:
             raise FileNotFoundError(datapaths.data(*part))
 
 
+def _images() -> str:
+    """OpenCV opens a shipped picture and saves one in the temp folder: under
+    a Windows user name with a letter outside ASCII it did neither, silently,
+    and every other check here passed (datapaths.imread_any, 2026-12-14)."""
+    import tempfile
+
+    import cv2
+    import numpy as np
+    icon = datapaths.data("icon.png")
+    if cv2.imread(str(icon)) is None:
+        raise RuntimeError(f"OpenCV cannot open {icon}")
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "selftest.png"
+        if not cv2.imwrite(str(path), np.zeros((4, 4, 3), np.uint8)) or not path.is_file():
+            raise RuntimeError(f"OpenCV cannot save a picture in {folder}")
+    return ""
+
+
 # EVERY MODEL THE VISION CODE NAMES SHIPS AND LOADS: the Windows build must
 # ship every data/models/*.npz (token_types, bufficons, sprinkler). Found by reading the code's own data("models", "<x>.npz") and
 # "models/<x>.npz" paths, so a new model needs no list kept here. .onnx is
@@ -136,7 +154,7 @@ def _tesseract_reads(run=subprocess.run) -> str:
 
 
 CHECKS = (("python packages", _imports), ("opencv ml", _opencv_ml), ("qt platform", _qt),
-          ("data files", _data), ("models", _models),
+          ("data files", _data), ("picture files", _images), ("models", _models),
           ("hivemind modules", _app_modules), ("run_farm imports", _farm),
           ("tesseract", _tesseract), ("tesseract reads", _tesseract_reads))
 

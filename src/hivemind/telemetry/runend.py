@@ -13,7 +13,7 @@ had no reason in any log (docs/pending/rejoins-a7.md).
 The categories, from the A7 census: owner stop, stop signal/<SIG>,
 keep-game stop, kicked/<reason code>, idle kick, no internet,
 start failed, claim miss, stranded rejoin, world guard, session limit,
-low memory, game guard, locked, crash, ended (the farm loop's own reason).
+low memory, game guard, no text reader, locked, crash, ended (the farm loop's own reason).
 
 `StopFlag` is run_farm's `stop`: a threading.Event that keeps the FIRST
 cause it was set for. `stop.set()` with no cause (the ~40 older call sites)

@@ -167,16 +167,29 @@ class Nameplate:
         return f"{who} {self.w}x{self.h} at {self.centre}{hurt}"
 
 
+# cv2.inRange, NOT A NUMPY CHAIN. MEASURED 2026-12-14 by the Windows Claude
+# (i5-14400, a 1920x1080 frame): the five comparisons in numpy took 10.1 ms,
+# inRange with the same bounds 2.0 ms, the masks identical; these masks were
+# over a third of vision/notice's 76 ms a call. Bounds are clipped to a byte
+# so a 300 or a -1 means what it did in numpy (always / never true). CHECKED
+# on the Linux PC the same day: 361 live frames (run 1310-1313 routes and Ant
+# Challenge looks), every mask equal to the numpy one, 1.7x faster in all with
+# the bot running beside it.
+def _range(hsv, low, high):
+    low = np.clip(np.asarray(low, dtype=np.float64), 0, 255).astype(np.uint8)
+    high = np.clip(np.asarray(high, dtype=np.float64), 0, 255).astype(np.uint8)
+    return cv2.inRange(np.ascontiguousarray(hsv[:, :, :3]), low, high) > 0
+
+
 def _band(hsv, hue, smin, vmin, vmax=255):
-    h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
-    return (h >= hue[0]) & (h <= hue[1]) & (s >= smin) & (v >= vmin) & (v <= vmax)
+    return _range(hsv, (hue[0], smin, vmin), (hue[1], 255, vmax))
 
 
 def _tail(hsv):
     """The dark red of a bar's missing health (TAIL_*)."""
-    h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
-    return (((h <= TAIL_HUE_LOW) | (h >= TAIL_HUE_HIGH)) & (s >= TAIL_MIN_SATURATION)
-            & (v >= TAIL_VALUE[0]) & (v <= TAIL_VALUE[1]))
+    lo, hi = (TAIL_MIN_SATURATION, TAIL_VALUE[0]), (255, TAIL_VALUE[1])
+    return (_range(hsv, (0, *lo), (TAIL_HUE_LOW, *hi))
+            | _range(hsv, (TAIL_HUE_HIGH, *lo), (255, *hi)))
 
 
 def _extent(mask: np.ndarray, width: int) -> float:

@@ -177,7 +177,102 @@ def use_bundled_tesseract(root: Path = _PACKAGE_ROOT, environ=os.environ) -> boo
     path = environ.get("PATH", "")
     if not path.startswith(str(folder) + os.pathsep):   # a child inherits it already
         environ["PATH"] = str(folder) + os.pathsep + path
-    environ["TESSDATA_PREFIX"] = str(folder / "tessdata")
+    # MEASURED 2026-12-14 on Windows 11, the app copied under a user folder
+    # named 'Zoë Müller-Łukasz 東京': tesseract.exe reads this variable in the
+    # ANSI code page, saw 'Müller-Lukasz ??', found no afr, and every text
+    # read came back '' with no error. With the folder's 8.3 short name
+    # ('ZOMLLE~1') the same read returned its line. Letters the code page has
+    # (ë and ü alone) were never the problem for Tesseract.
+    environ["TESSDATA_PREFIX"] = ascii_path(folder / "tessdata")
+    return True
+
+
+def ascii_path(path, short=None) -> str:
+    """`path` as a program that only takes ANSI paths can open it: unchanged
+    when it is plain ASCII or this is not Windows, else Windows' 8.3 short
+    form when the drive keeps one (the long path again when it does not)."""
+    text = str(path)
+    if text.isascii() or not (WINDOWS or short):
+        return text
+    if short is None:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        got = ctypes.windll.kernel32.GetShortPathNameW(text, buf, 1024)
+        return buf.value if 0 < got < 1024 and buf.value.isascii() else text
+    return short(text)
+
+
+def print_any_letter(streams=None) -> int:
+    """A letter the console's code page lacks is printed as its \\uXXXX escape
+    instead of ending the program. MEASURED 2026-12-14: the selftest's first
+    line prints sys.executable, and under 'Zoë Müller-Łukasz 東京' with its
+    output piped (cp1252) that was a UnicodeEncodeError before any check ran.
+    UTF-8 streams are left alone. Returns how many streams it changed."""
+    import sys
+    changed = 0
+    for stream in (sys.stdout, sys.stderr) if streams is None else streams:
+        encoding = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
+        if stream is None or encoding.startswith("utf") or not hasattr(stream, "reconfigure"):
+            continue
+        stream.reconfigure(errors="backslashreplace")
+        changed += 1
+    return changed
+
+
+def imread_any(path, flags=None, _plain=None):
+    """cv2.imread for a path with letters outside ASCII. MEASURED 2026-12-14:
+    OpenCV 5.0.0 on Windows opens files by the ANSI name, so under a user
+    folder 'Zoë Müller' cv2.imread returned None for every shipped template
+    (digits.TemplateSet.load: 0 of 12, Honey and Pollen unreadable) and
+    cv2.imwrite returned False and saved nothing, both without an error.
+    Python opens the same file; OpenCV decodes the bytes."""
+    import cv2
+    import numpy as np
+    flags = cv2.IMREAD_COLOR if flags is None else flags
+    if str(path).isascii() and _plain is not None:
+        return _plain(path, flags)
+    try:
+        raw = np.fromfile(str(path), np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(raw, flags) if raw.size else None
+
+
+def imwrite_any(path, image, params=None, _plain=None) -> bool:
+    """cv2.imwrite's other half: see imread_any."""
+    import cv2
+    if str(path).isascii() and _plain is not None:
+        return _plain(path, image, params or [])
+    try:
+        ok, raw = cv2.imencode(Path(str(path)).suffix or ".png", image, params or [])
+        if ok:
+            raw.tofile(str(path))
+        return bool(ok)
+    except (OSError, cv2.error):
+        return False
+
+
+def open_images_by_any_name() -> bool:
+    """Make every cv2.imread / cv2.imwrite in this process (47 call sites in
+    28 modules) take a non-ASCII path, by routing those through imread_any /
+    imwrite_any; an ASCII path still goes to OpenCV's own function, untouched.
+    Called once from hivemind/__init__ on Windows. True when it is in place."""
+    try:
+        import cv2
+    except ImportError:
+        return False
+    if getattr(cv2.imread, "any_name", False):
+        return True
+    plain_read, plain_write = cv2.imread, cv2.imwrite
+
+    def imread(filename, flags=cv2.IMREAD_COLOR):
+        return imread_any(filename, flags, _plain=plain_read)
+
+    def imwrite(filename, img, params=None):
+        return imwrite_any(filename, img, params, _plain=plain_write)
+
+    imread.any_name = imwrite.any_name = True
+    cv2.imread, cv2.imwrite = imread, imwrite
     return True
 
 

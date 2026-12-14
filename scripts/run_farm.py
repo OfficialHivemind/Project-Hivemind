@@ -167,6 +167,8 @@ from hivemind.stream import jump as stream_jump           # noqa: E402
 from hivemind.telemetry.liveview import LiveView         # noqa: E402
 from hivemind.platform.current import memory                    # noqa: E402
 from hivemind.platform import lastserver                # noqa: E402
+from hivemind.cli import textgate                        # noqa: E402
+from hivemind.telemetry.badreads import BadReadKeeper   # noqa: E402
 from hivemind.platform import soberhealth, startfails   # noqa: E402
 from hivemind.act.routes import (GLIDE_COASTS, RouteRunner,   # noqa: E402
                                  home_buff_wait_s, seen_nudge, walkspeed_from)
@@ -1057,8 +1059,8 @@ PROMPT_RIGHT = (1120, 1152)
 # A failed hive claim keeps the sweep's last frames, one a second, and only the
 # newest misses are kept (see `claim`).
 CLAIM_MISS_DIR = ROOT / "var" / "claim"
-CLAIM_MISS_FRAMES = 12
-CLAIM_MISS_KEEP = 20
+CLAIM_MISS_FRAMES = 150
+CLAIM_MISS_KEEP = 8        # 8 sweeps of up to 150 frames: about 150 MB at most
 # Every fresh-join claim, so a retry after a miss walks a different line
 # (act/hive.retry_start_taps).
 CLAIM_HISTORY_FILE = CLAIM_MISS_DIR / "history.json"
@@ -1379,6 +1381,17 @@ ANT_CHALLENGE_ANTS = ("ant", "fire_ant", "army_ant", "flying_ant", "giant_ant")
 # other entrances to it cost.
 ANT_CHALLENGE_PHRASE = "spend 1 ant pass to play the ant challenge"
 
+
+
+def plain_error(exc) -> str:
+    """An error as a new user can read it: a file that is simply not there
+    yet (a first start has no var/quests.json, no var/bees.json) is "not
+    read yet", not "[Errno 2] No such file or directory: 'C:\\...'".
+    MEASURED 14 Dec: six such lines in the first 275 a Windows user saw."""
+    if isinstance(exc, FileNotFoundError):
+        name = os.path.basename(str(getattr(exc, "filename", "") or "").replace("\\", "/"))
+        return f"not read yet{f' (no {name} until its first read)' if name else ''}"
+    return str(exc)
 
 def is_ant_pass_panel(text) -> bool:
     """The one-Ant-Pass entrance panel, allowing a misread letter or two in
@@ -3531,6 +3544,15 @@ def main() -> int:
               flush=True)
         STOP.cause("game settings", broken[0])
         return GAME_GUARD_EXIT
+    # NOTHING THAT READS TEXT, NOTHING STARTS (cli/textgate; the Windows
+    # run of 14 Dec 2026): without Tesseract the claim read '' at every pad,
+    # walked the hive row and wandered into a field. The doctor's own check,
+    # asked here before Roblox opens; only the owner can clear it.
+    unread = textgate.refusal()
+    if unread:
+        print(f"  not starting: {unread}", flush=True)
+        STOP.cause("no text reader", unread)
+        return GAME_GUARD_EXIT
     templates = ss.load_templates(ROOT / "data/templates/digits")
 
     print("\n  === bootstrap ===", flush=True)
@@ -3646,8 +3668,15 @@ def main() -> int:
     # FOLLOWING A FRIEND comes first (`account.follow_user`): a second
     # account into the first's server -- the share link never got it in (lastserver.FollowUser).
     try:
-        linked = (lastserver.follow_user(settings.get("account.follow_user") or "")
-                  or lastserver.share_link(settings.get("account.share_link") or ""))
+        # ...UNLESS `server.join` WAS CHOSEN. MEASURED 2026-12-14: a second
+        # account with an old account.share_link ended "no private-server Join
+        # button ... pick 'a public server' in Settings", three times in a row
+        # with 'a public server' already picked: the old link went first and
+        # the choice below is only read when no server is set.
+        chose = str(settings.get("server.join") or "my private server") != "my private server"
+        linked = None if chose else (
+            lastserver.follow_user(settings.get("account.follow_user") or "")
+            or lastserver.share_link(settings.get("account.share_link") or ""))
         if isinstance(linked, lastserver.FollowUser):
             server = linked
             print(f"  joining a friend's server by following them (friend {linked.digest})",
@@ -5696,6 +5725,11 @@ def main() -> int:
         # baseline is per-scene rather than per-key.
         _ = (pace, flow_step)
         hud = HudReader(cap.capture, templates)
+        # The first failed read of each kind keeps its frame and its text
+        # (telemetry/badreads; the Windows run of 14 Dec ended "6 unreadable
+        # counter reads" with nothing to look at).
+        hud.keeper = BadReadKeeper(ROOT / "var" / "badreads",
+                                   say=lambda m: print(f"    {m}", flush=True))
 
         pollen = hud.pollen()
         honey = hud.honey()
@@ -6052,8 +6086,16 @@ def main() -> int:
                 now = time.monotonic()
                 if frame is not None and now - kept_at[0] >= 1.0:
                     kept_at[0] = now
-                    kept.append(frame.copy())
-                    del kept[:-CLAIM_MISS_FRAMES]
+                    # THE WHOLE SWEEP, AS JPEG. MEASURED 2026-12-14, a second
+                    # account in a public server: the last 12 s kept were 12
+                    # pictures of the fence corner the sweep ended in, and
+                    # nothing of the row it had passed with three free pads on
+                    # it. 150 frames at about 125 KB each is under 20 MB.
+                    ok, jpg = cv2.imencode(".jpg", frame[:, :, :3],
+                                           [cv2.IMWRITE_JPEG_QUALITY, 70])
+                    if ok:
+                        kept.append(jpg.tobytes())
+                        del kept[:-CLAIM_MISS_FRAMES]
                 return frame
 
             # A RETRY WALKS A DIFFERENT LINE (act/hive.retry_start_taps): the
@@ -6094,9 +6136,8 @@ def main() -> int:
                 try:
                     folder = CLAIM_MISS_DIR / time.strftime("%Y%m%d-%H%M%S")
                     folder.mkdir(parents=True, exist_ok=True)
-                    for i, frame in enumerate(kept):
-                        cv2.imwrite(str(folder / f"{i:02d}.jpg"), frame[:, :, :3],
-                                    [cv2.IMWRITE_JPEG_QUALITY, 70])
+                    for i, jpg in enumerate(kept):
+                        (folder / f"{i:03d}.jpg").write_bytes(jpg)
                     old = sorted(p for p in CLAIM_MISS_DIR.iterdir() if p.is_dir())
                     for gone in old[:-CLAIM_MISS_KEEP]:
                         for f in gone.iterdir():
@@ -6868,7 +6909,7 @@ def main() -> int:
                     json.loads(QUESTS_FILE.read_text()).get("quests") or [],
                     lambda g: bool(wanted_givers(settings, (g,))))
             except Exception as exc:
-                narrate(Log(message=f"quest fields by switch: not checked ({exc})",
+                narrate(Log(message=f"quest fields by switch: not checked ({plain_error(exc)})",
                             level=Level.WARN, source="quests"))
                 return needs
             if off and off != off_fields_said.get("last"):
@@ -7513,7 +7554,23 @@ def main() -> int:
                 # 2, and the next cycles earned nothing. THIS trip's pay, not
                 # the field's lifetime pollen, which is above 0 for every
                 # field ever farmed (`paid_this_trip`).
-                if journey.wrong_place(aimed, here, earned=paid_this_trip(here)):
+                # ...AND NOT WHEN THE FEED NAMED THE AIM FIRST (`aim_seen` below,
+                # the route's own verdict rule): the walk delivered and the
+                # pattern crossed the border. MEASURED 2026-12-14, the first
+                # trips on Windows: Sunflower was named 33 s into the gather
+                # and Dandelion 67 s later; this called it "a missing sideways
+                # walk to the owned pad", moved the pose search to hive slot 1,
+                # and trip 2 left from another slot's leg (the ramp met after
+                # 35 studs, not 148: slot 1.4 against 4.5 on one pad).
+                aim_named = notes.known(_FIELD_OF_NODE.get(aimed, aimed))
+                if (here != aimed and began
+                        and float(getattr(aim_named, "last_seen", 0.0) or 0.0) >= began):
+                    narrate(Log(message=(
+                        f"the feed named {str(aimed).replace('_', ' ')} on this trip "
+                        f"before {str(here).replace('_', ' ')}: the walk delivered and "
+                        f"the pattern crossed the border — the starting pose stays"),
+                        source="journey"))
+                elif journey.wrong_place(aimed, here, earned=paid_this_trip(here)):
                     notes.travel_failed(aimed)
                 last_plan["aimed_at"] = None
             # KEPT FOR THE LEDGER, which is written when the cycle is reported
@@ -9784,7 +9841,7 @@ def main() -> int:
                                     "honey": round(st.honey)} for st in r.steps]}
                         for r in qv_rows]}, indent=1))
         except Exception as exc:
-            print(f"  quest values: not priced ({exc})", flush=True)
+            print(f"  quest values: not priced ({plain_error(exc)})", flush=True)
         # WHICH FIELDS HAVE A WAY BACK. The others end every trip in a rejoin
         # and the planner prices that (brain/decide.REJOIN_SECONDS). Only the
         # FIELDS are worth naming here: the bears and dispensers never had a
@@ -10420,7 +10477,9 @@ def main() -> int:
                             pick = next(a for a in decision.alternatives if a.field == trip["best"])
                             decision.field, decision.why = pick.field, pick.why
             except Exception as exc:
-                narrate(Log(message=f"B20 shadow: {exc}", level=Level.WARN, source="brain"))
+                narrate(Log(message=f"B20 shadow: {plain_error(exc)}",
+                            level=(Level.INFO if isinstance(exc, FileNotFoundError)
+                                   else Level.WARN), source="brain"))
             # PLANNER V2 (decide.score_v2): honey an hour over the whole cycle
             # with travel, convert, the field's own recent deaths and the quest
             # reward priced; said when it would choose otherwise, once per pair.

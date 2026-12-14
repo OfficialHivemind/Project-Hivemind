@@ -218,6 +218,22 @@ def desktop_check() -> Check:
     return Check("environment", label, OK, desktop)
 
 
+def tesseract_checks(family: str | None = None) -> list[Check]:
+    """Tesseract and its afr language (Linux; Windows: doctor_win's of the
+    same name). Its own function so the start gate (cli/textgate) asks
+    exactly what the doctor asks."""
+    family = family or distro()
+    tess = _binary("tesseract", "Tesseract (reads text)", family)
+    checks = [tess]
+    if tess.status == OK:
+        langs = _output(["tesseract", "--list-langs"]).split()
+        checks.append(Check("environment", "Tesseract's afr language",
+                            OK if "afr" in langs else FAIL,
+                            "" if "afr" in langs else "not installed",
+                            "" if "afr" in langs else fix_for("afr", family), key="afr"))
+    return checks
+
+
 def environment(family: str | None = None, compositor: str | None = None) -> list[Check]:
     family = family or distro()
     labwc = (compositor or compositor_setting()) == "labwc"
@@ -269,14 +285,7 @@ def environment(family: str | None = None, compositor: str | None = None) -> lis
     if not labwc:
         checks.append(_binary("hyprctl", "hyprctl (comes with Hyprland)", family, "hyprland"))
 
-    tess = _binary("tesseract", "Tesseract (reads text)", family)
-    checks.append(tess)
-    if tess.status == OK:
-        langs = _output(["tesseract", "--list-langs"]).split()
-        checks.append(Check("environment", "Tesseract's afr language",
-                            OK if "afr" in langs else FAIL,
-                            "" if "afr" in langs else "not installed",
-                            "" if "afr" in langs else fix_for("afr", family), key="afr"))
+    checks.extend(tesseract_checks(family))
 
     flatpak = _binary("flatpak", "Flatpak", family)
     checks.append(flatpak)
@@ -604,9 +613,56 @@ def report(checks: list[Check], family: str | None = None, colour: bool = False)
     return "\n".join(lines)
 
 
+# THE MARKS IN PLAIN ASCII where the reader cannot show them. MEASURED
+# 2026-12-14 on Windows 11: the doctor run with -X utf8 and piped through
+# Windows PowerShell 5.1 showed every tick as three wrong characters, because
+# PowerShell decodes a pipe by the console's code page (437 there), not UTF-8.
+# A real console window is written to in Unicode by Python and needs nothing.
+ASCII = {"✓": "ok", "✗": "XX", "·": "-"}
+
+
+def console_codepage() -> int | None:
+    """Windows' console output code page (65001 is UTF-8); None elsewhere or
+    when there is no console."""
+    if not WINDOWS:
+        return None
+    try:
+        import ctypes
+        return int(ctypes.windll.kernel32.GetConsoleOutputCP()) or None
+    except Exception:
+        return None
+
+
+def wants_ascii(encoding: str | None, tty: bool, codepage: int | None,
+                windows: bool = WINDOWS) -> bool:
+    """Would the marks come out wrong? The stream cannot encode them, or it
+    is a Windows pipe whose reader decodes by a console code page that is not
+    UTF-8."""
+    if "utf" not in (encoding or "").lower():
+        return True
+    return windows and not tty and codepage != 65001
+
+
+def plain(text: str, encoding: str | None = None) -> str:
+    """The marks as words; anything else the stream cannot encode as "?"."""
+    for mark, word in ASCII.items():
+        text = text.replace(mark, word)
+    encoding = encoding or "ascii"
+    try:
+        return text.encode(encoding, "replace").decode(encoding)
+    except LookupError:
+        return text.encode("ascii", "replace").decode("ascii")
+
+
 def main(argv: list[str] | None = None) -> int:
+    import sys
     checks = run()
-    print(report(checks, colour=os.isatty(1)))
+    tty = os.isatty(1)
+    text = report(checks, colour=tty)
+    encoding = getattr(sys.stdout, "encoding", None)
+    if wants_ascii(encoding, tty, console_codepage()):
+        text = plain(text, encoding)
+    print(text)
     return 1 if any(c.status == FAIL for c in checks) else 0
 
 
