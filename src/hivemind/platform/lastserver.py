@@ -245,13 +245,17 @@ def target(join, link="", name="", *, last=None, failed=None, windows=None) -> T
     the share-link join. Not run in the game; the link join itself is the
     path the three runs of that day used."""
     join = str(join or MY_SERVER).strip()
-    if (WINDOWS if windows is None else windows) and join == MY_SERVER \
-            and share_link(link) is not None:
+    windows = WINDOWS if windows is None else bool(windows)
+    if windows and join == MY_SERVER and share_link(link) is not None:
         join = BY_LINK
     name = " ".join(str(name or "").split())
     last = last or last_server
     failed = failed or tried_and_failed
-    own = "your own private server"
+    # THE FALLBACK IS NAMED AS WHAT START DOES THERE (14 Dec 2026): Windows has
+    # no drawer, so with nothing to join by it is a public server, and Start's
+    # next line (bootstrap.WINDOWS_PUBLIC) says so. "your own private server
+    # instead" one line above it was two lines that disagreed.
+    own = PUBLIC if windows else "your own private server"
     if join == PUBLIC:
         return Target(None, "", "joining a public Bee Swarm server", public=True)
     if join == BY_LINK:
@@ -259,6 +263,12 @@ def target(join, link="", name="", *, last=None, failed=None, windows=None) -> T
         if linked is None:
             return Target(None, "", f"server.join is '{BY_LINK}' but server.link holds "
                                     f"no share-link code — {own} instead")
+        if failed(linked) and windows:
+            # Windows STOPS on a link that failed (run_farm, LINK_DID_NOT_JOIN);
+            # it does not go anywhere "instead".
+            return Target(None, name, f"the share link (server {linked.digest}) did not "
+                                      f"reach the world last time",
+                          link_failed=True)
         if failed(linked):
             return Target(None, name, f"the share link (server {linked.digest}) did not "
                                       f"reach the world last time — "

@@ -71,7 +71,9 @@ def test_stationary_reads_zero():
     base = textured()
     t = FlowTracker(scale=1.0)
     t.update(base)
-    s = t.update(base.copy())
+    again = base.copy()
+    again[0, 0] ^= 1          # a newly drawn frame: the same to the byte is no reading
+    s = t.update(again)
     assert s.ok
     assert s.magnitude < 0.4
 
@@ -102,7 +104,9 @@ def test_featureless_frame_fails_cleanly():
     flat = np.full((360, 640, 3), 128, np.uint8)
     t = FlowTracker(scale=1.0)
     t.update(flat)
-    s = t.update(flat.copy())
+    again = flat.copy()
+    again[0, 0] ^= 1          # a newly drawn frame: the same to the byte is no reading
+    s = t.update(again)
     assert not s.ok and s.tracked == 0
 
 

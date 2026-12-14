@@ -48,7 +48,20 @@ BACK_HOLD_SECONDS = 30.0
 # How often the prompt is looked for while a key is down. A capture and a
 # banded template match cost a few milliseconds; ten looks a second is well
 # inside that and stops within a few studs of the prompt appearing.
-POLL_SECONDS = 0.1
+# 0.03 SINCE 15 Dec (was 0.1). MEASURED on a Windows PC at 31.3 studs a second
+# and 18 frames a second: run 22's trip 4 ended its route one pad from home
+# with 140,310 px of the hive's wall in view, held left 6 s and right 12 s
+# twice, and never saw the prompt -- which matches its template there at 0.80
+# to 0.88 standing still (tools/prompt_score.py, 18 pictures). A pad is about
+# a third of a second wide at that speed: three looks at 0.1 s, of which the
+# game drew a new picture for two. A look costs a few milliseconds, so this
+# looks at every picture the game draws. [the cause is not proven until a
+# run lands with it; it presses nothing different either way]
+POLL_SECONDS = 0.03
+# A STEERED hold re-reads its heading at each look and changes keys on it, so
+# it keeps the rate it was measured at; only the plain one-key holds look
+# faster.
+STEER_POLL_SECONDS = 0.1
 
 TOWARD_HIVES = "a"           # left of the ramp, in spawn heading
 TOWARD_RAMP = "d"
@@ -243,7 +256,7 @@ def find_along_row(vin, frames, at_hive, *, walkspeed: float,
                 down = want
                 if want:
                     steered["keys"] = want
-                sleep(min(poll, seconds - elapsed))
+                sleep(min(max(poll, STEER_POLL_SECONDS), seconds - elapsed))
                 held = point() if callable(point) else 0.0
                 if held is None:
                     out.notes.append("the owner took the controls during the search")

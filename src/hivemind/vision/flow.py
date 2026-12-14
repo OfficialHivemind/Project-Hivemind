@@ -125,6 +125,16 @@ class FlowTracker:
         """Feed a frame. Returns displacement since the previous one, or None
         on the first frame."""
         gray = self._prep(frame)
+        # THE SAME PICTURE TWICE IS NOT A WORLD STANDING STILL. MEASURED
+        # 2026-12-15 on a PC whose game draws 18 frames a second while the bot
+        # looks 61 times: two looks in three get the picture they had, read
+        # 0 px, and were counted as "pushed against something" (4.8 of 8.2 s on
+        # an open walk). A drawn frame is never the same to the byte -- bees
+        # and sparkles move even against a wall -- so an identical one is no
+        # reading, and the picture it is compared with stays.
+        if self._prev is not None and self._prev.shape == gray.shape \
+                and np.array_equal(self._prev, gray):
+            return None
         prev, self._prev = self._prev, gray
         if prev is None:
             return None

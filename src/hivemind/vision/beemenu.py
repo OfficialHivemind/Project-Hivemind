@@ -133,7 +133,13 @@ def _row_runs(image) -> list[tuple[int, int]]:
             block = edge[y:z + 1]
             spread = float(base.max() - base.min())
             grey = spread <= 14 and 170 <= float(base.mean()) <= 240
-            if np.abs(block - base).max() <= ROW_DEV + 6 and (grey or spread >= 80):
+            # ONE COLUMN MAY BE SOMETHING ELSE. MEASURED 2026-12-14 on the
+            # Windows client (run 7's kept page): the crop's column 0 is a
+            # dark border line (47,47,47) and columns 1-5 are the rows' own
+            # colours to the digit, at the same y as here -- so every row was
+            # found and then thrown out by that one column.
+            clean = (np.abs(block - base).max(axis=(0, 2)) <= ROW_DEV + 6).sum()
+            if clean >= ROW_EDGE_X - 1 and (grey or spread >= 80):
                 out.append((int(y), int(z)))
         y = z + 1
     return out

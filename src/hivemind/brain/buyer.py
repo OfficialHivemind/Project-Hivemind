@@ -214,6 +214,32 @@ BEAN_LOOK_ONLY = ("look-only: no walk has read the Magic Bean Shop's \"Open Shop
                   "yet, so the bot only says what it would buy")
 
 
+class Held(dict):
+    """The counts of an inventory read, WITH what the read did not settle
+    (`from_files`). `known` then tells "0 held" from "not counted": a key the
+    file has no row for is 0 only when the read went to the list's end and
+    was not unsure of it (act/inventory.counted). A plain dict passed by a
+    caller is taken whole, as before: its missing keys are 0."""
+    body: dict = {}
+
+
+def known(held, key: str):
+    """The count of `key` in `held`, or None when the read did not count it."""
+    if held is None:
+        return None
+    if key in held and held[key] is not None:
+        return int(held[key])
+    if isinstance(held, Held):
+        from ..act.inventory import counted
+        return counted(held.body, key)[0]
+    return 0
+
+
+def not_counted(label: str) -> str:
+    return (f"the last inventory read did not count the {label} held, so none "
+            f"is bought until one does")
+
+
 def ticket_purchases(plan, tickets: int | None, held: dict | None, settings,
                      bought=(), crafting=None) -> list:
     """The ticket spends switched on in Settings > Spending, each a Purchase:
@@ -230,26 +256,36 @@ def ticket_purchases(plan, tickets: int | None, held: dict | None, settings,
         row = next((r for r in getattr(plan, "rows", None) or () if not r.owned
                     and any(n.material == DIAMOND_EGG_KEY for n in r.needs)), None)
         need = next((n.need for n in (row.needs if row else ()) if n.material == DIAMOND_EGG_KEY), 0)
-        short = max(0, need - int(held.get(DIAMOND_EGG_KEY) or 0))
+        eggs = known(held, DIAMOND_EGG_KEY)
+        if need and eggs is None:
+            # NOT COUNTED IS NOT NONE HELD: said, and nothing bought
+            out.append(Purchase(
+                key=DIAMOND_EGG_KEY, label="Diamond Egg", shop="ticket_tent",
+                shop_label="Ticket Tent", tickets=DIAMOND_EGG_TICKETS, count=1,
+                ready=False, can_buy=False,
+                why=f"for the {row.label} ({need} needed), never hatched",
+                blocked=not_counted("Diamond Eggs")))
+        short = 0 if eggs is None else max(0, need - eggs)
         if short:
             count = min(short, spare // DIAMOND_EGG_TICKETS)
             out.append(Purchase(
                 key=DIAMOND_EGG_KEY, label=DIAMOND_EGG_LABEL, shop=TENT_SHOP,
                 shop_label="Ticket Tent", tickets=max(1, count) * DIAMOND_EGG_TICKETS,
                 count=max(1, count), ready=bool(count), can_buy=bool(count),
-                why=(f"for the {row.label} ({int(held.get(DIAMOND_EGG_KEY) or 0)}/{need} "
+                why=(f"for the {row.label} ({eggs}/{need} "
                      f"held), never hatched"),
                 blocked=("" if count else
                          f"{DIAMOND_EGG_TICKETS + keep - int(tickets):,} tickets short "
                          f"({int(tickets):,} held, {keep:,} kept back)")))
     if settings.bool("economy.tickets.magic_beans"):
-        side = next((x for x in SIDE_PURCHASES if x["label"] not in set(bought or ())
-                     and x["materials"].get("magic_bean", 0) > int(held.get("magic_bean") or 0)),
-                    None)
+        beans = known(held, "magic_bean")
+        side = None if beans is None else next(
+            (x for x in SIDE_PURCHASES if x["label"] not in set(bought or ())
+             and x["materials"].get("magic_bean", 0) > beans), None)
         lacking = int((getattr(crafting, "lacking", None) or {}).get("magic_bean") or 0)
         short, for_what = 0, ""
         if side is not None:
-            short = side["materials"]["magic_bean"] - int(held.get("magic_bean") or 0)
+            short = side["materials"]["magic_bean"] - beans
             for_what = f"the {side['label']}"
         elif lacking:
             short, for_what = lacking, f"the Blender's crafts for the {crafting.goal}"
@@ -400,13 +436,24 @@ def plan_purchases(plan, *, judgement=None, honey: int | None = None,
     # above the goal's own price, so that price stays reachable; and the
     # rest of the gap is KEPT with the goal's honey (it is what the goal
     # really costs), so nothing after it -- the rolls' jelly first -- spends it.
-    gap = 0
+    gap, jelly = 0, 0
     if crafting is not None and getattr(crafting, "jelly", 0) and held is not None:
-        gap = _lots(crafting.jelly - int(held.get("royal_jelly") or 0))
-    if gap:
+        jelly = known(held, "royal_jelly")
+        # not counted: the honey is KEPT as if none were held (so nothing after
+        # this spends it), and no jelly is bought on a count nobody read
+        gap = _lots(crafting.jelly - (jelly or 0))
+    if gap and jelly is None:
+        out.purchases.append(Purchase(
+            key="royal_jelly", label="Royal Jelly", shop=JELLY_SHOP,
+            shop_label="Royal Jelly Shop", count=JELLY_LOT,
+            honey=JELLY_LOT * JELLY_PRICE_PLANNED, ready=False, can_buy=False,
+            why=f"for the Blender: its crafts take {crafting.jelly:,} Royal Jelly",
+            blocked=not_counted("Royal Jelly")))
+        out.kept += gap * JELLY_PRICE_PLANNED
+    elif gap:
         made = crafting.what() + (f" for the {crafting.goal}" if crafting.goal else "")
         why = (f"for the Blender: {made} take {crafting.jelly:,} Royal Jelly, "
-               f"{int(held.get('royal_jelly') or 0):,} held, so {gap:,} to buy "
+               f"{jelly:,} held, so {gap:,} to buy "
                f"({gap * JELLY_PRICE_PLANNED:,} honey at the cap, {JELLY_MAX_PER_VISIT} a visit)")
         waits = [f"{n:,} {s.replace('_', ' ')}" for s, n in crafting.lacking.items()]
         waits += list(crafting.cannot)
@@ -549,9 +596,11 @@ def from_files(plan, var_root, *, honey: int | None = None, settings=None) -> Sh
             judgement = None
     tickets, held = None, None
     try:
-        items = json.loads((Path(var_root) / "inventory.json").read_text())["items"]
-        held = {k: int(v["count"]) for k, v in items.items()
-                if isinstance(v, dict) and v.get("count") is not None}
+        body = json.loads((Path(var_root) / "inventory.json").read_text())
+        items = body["items"]
+        held = Held({k: int(v["count"]) for k, v in items.items()
+                     if isinstance(v, dict) and v.get("count") is not None})
+        held.body = body            # what the read did not settle (`known`)
         tickets = held.get("tickets")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         tickets, held = None, None

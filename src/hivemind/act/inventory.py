@@ -878,6 +878,12 @@ def not_due(path: Path, skip_seconds: float, clock=time.time,
         age = clock() - float(last.get("at") or 0.0)
     except (TypeError, ValueError):
         return ""
+    # A TRY THAT FAILED ON OTHER CODE SAYS NOTHING ABOUT THIS CODE. MEASURED
+    # 2026-12-14 on Windows: run 7 backed out (the rows' test, since fixed),
+    # and run 8 on newer code said "not read — tried 29 min ago" and so could
+    # not show whether the fix worked. A read that WORKED still waits its time.
+    if not last.get("ok") and last.get("code") != _code(code_paths):
+        return ""
     if 0 <= age < skip_seconds:
         return (f"tried {age / 60:.0f} min ago"
                 + ("" if last.get("ok") else
@@ -989,6 +995,55 @@ def count_pages(pages, materials: dict, extras: dict | None, ask, note,
 # those wait one read (about 35 min, run-1167) at the old count.
 SPIKE_MIN = 5
 SPIKE_SHARE = 0.5
+
+
+# A COUNT THAT WAS NOT READ IS NOT A ZERO (the hunt of 14 Dec 2026). Before:
+# run_farm's `held_count` gave None for no file, an unparsable file AND no row
+# for the item, and every caller wrote `or 0`, so "never read" bought Paper
+# Planters. And "no row in a file that was read" is NOT always zero either:
+# `write` below stores only the keys a read counted, so a read that did not
+# reach the list's end leaves the items below it out (its own `note`: "a
+# material not in `items` is unknown, not zero"). Zero is only what a read TO
+# THE END never saw.
+NOT_READ = "no inventory read yet"
+NOT_PARSED = "the inventory file could not be read"
+NOT_TO_THE_END = "the last inventory read did not reach the list's end"
+NOT_SURE = "the last inventory read was unsure of it"
+
+
+def counted(body, key: str) -> tuple:
+    """(count, '') or (None, why) for `key` in a var/inventory.json body.
+    A count the file holds is the count. No row: 0 when the read was
+    `complete` and neither `unsure` nor `seen` names the item; else None."""
+    if not isinstance(body, dict) or not isinstance(body.get("items"), dict):
+        return None, NOT_PARSED
+    row = body["items"].get(key)
+    if isinstance(row, dict) and row.get("count") is not None:
+        try:
+            return int(row["count"]), ""
+        except (TypeError, ValueError):
+            return None, NOT_PARSED
+    if key in (body.get("unsure") or {}) or key in (body.get("seen") or ()):
+        return None, NOT_SURE
+    if not body.get("complete"):
+        return None, NOT_TO_THE_END
+    return 0, ""
+
+
+def held_or_unknown(path, key: str) -> tuple:
+    """`counted` for the file at `path`: (None, NOT_READ) with no file,
+    (None, NOT_PARSED) for one that is not JSON."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, NOT_READ
+    except OSError:
+        return None, NOT_PARSED
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return None, NOT_PARSED
+    return counted(body, key)
 
 
 def doubted(prev: dict, counts: dict, bought_since: bool, zeroed=()) -> dict:

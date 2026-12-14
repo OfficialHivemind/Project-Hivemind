@@ -837,6 +837,27 @@ class _StopRequested(Exception):
     """Raised from the route runner's step hook to abort a route in progress."""
 
 
+def full_mid_pass(bag, full_at: float, look_again):
+    """The reading that ends a pass mid-way for a full bag, or None.
+    A legible counter at `full_at` ends it on one look, as before. A bag whose
+    DIGITS DID NOT READ is judged by the bar (`Reading.fill` falls back to it),
+    on TWO looks, the rule the top of the gather loop already has for the bar
+    (one frame of a bar is not enough to end a pass). Before 14 Dec 2026 this
+    wanted `bag.ok`, so a bar at 100% under illegible digits -- which is how a
+    full bag often reads -- walked the rest of the pass gathering nothing.
+    `look_again()` is a fresh reading; it is only called for the bar."""
+    fill = getattr(bag, "fill", None)
+    if fill is None or fill < full_at:
+        return None
+    if getattr(bag, "ok", False):
+        return bag
+    again = look_again()
+    second = getattr(again, "fill", None)
+    if second is None or second < full_at:
+        return None
+    return again
+
+
 class _BagFull(Exception):
     """Raised from the step hook when the bag reads full mid-pass (FULL_MID_PASS)."""
 
@@ -1001,7 +1022,7 @@ class FarmLoop:
                  gather_tilt: int = 0, after_convert=None,
                  before_gather=None, gather_zoom: int = 0,
                  leave_at_empty=None, convert_in_field=None,
-                 end_of_gather=None):
+                 end_of_gather=None, after_first_pass=None):
         # `clicker` swings the collecting tool while gathering. MEASURED
         # 2026-09-20 in the Pine Tree field: bees alone gave +780 pollen/sec,
         # bees plus the tool gave 2,193/sec over two minutes. Not swinging it
@@ -1181,6 +1202,11 @@ class FarmLoop:
         # view, before the walk home -- run_farm's walk back to the sprinkler
         # (act/drift SPRINKLER_RETURN_LIVE, look-only). What it says is logged.
         self.end_of_gather = end_of_gather
+        # `after_first_pass()`: called ONCE in the loop's life, after the first
+        # pattern pass of the first gather, with the next pass about to walk
+        # (run_farm `--frame-rate-in-field`). It must return at once and may
+        # press nothing. None leaves the loop as it was.
+        self.after_first_pass = after_first_pass
         self.out_routes = tuple(out_routes)
         self.home_routes = tuple(home_routes)
         # THE WALK TO USE WHEN THE FLIGHT MISSES. The planner sets it beside a
@@ -1930,9 +1956,13 @@ class FarmLoop:
             the pass where it stands; the top of the loop ends the gather."""
             if POLLEN_BOOKING == "on" or FULL_MID_PASS == "on":
                 bag = book(report.count(self.hud.pollen()))
-                if (FULL_MID_PASS == "on" and bag.ok and bag.fill is not None
-                        and bag.fill >= self.full_at):
-                    raise _BagFull(bag.describe())
+                full = (full_mid_pass(bag, self.full_at,
+                                      lambda: report.count(self.hud.pollen()))
+                        if FULL_MID_PASS == "on" else None)
+                if full is not None:
+                    raise _BagFull(full.describe() if full.ok else
+                                   f"the bar reads {full.fill:.0%} full on two looks "
+                                   f"(the digits did not read)")
             self._chase_a_token(cycle)
 
         # THE HONEY WHEN `best` WAS SET, the last two readings with when, so a
@@ -2002,6 +2032,10 @@ class FarmLoop:
                         after = report.count(self.hud.pollen())
                         if baseline is not None and best is not None:
                             linked += max(0, best - baseline)
+                        # 0 FOR AN UNREAD COUNTER IS MEANT HERE, and is not the
+                        # "unread taken for zero" mistake: `emptied` says the bag
+                        # was converted, so it IS near empty, and the next legible
+                        # read books what was gathered since. None would drop it.
                         start = after.value if after.ok else 0
                         baseline, best, best_honey = start, start, []
                         look, banked = start, gained
@@ -2030,6 +2064,13 @@ class FarmLoop:
             result = self._run_route(self.pattern, every_s=CHASE_EVERY_S,
                                      between=between)
             cycle.pattern_passes += 1
+            if self.after_first_pass is not None:
+                hook, self.after_first_pass = self.after_first_pass, None
+                try:
+                    hook()
+                except Exception as exc:
+                    self._emit(Log(message=f"after the first pass: {exc}",
+                                   level=Level.WARN, source="farm"))
             cycle.studs += result.studs
             cycle.pass_cut = not result.ok or bool(result.reason)
             # A PASS THE RUNNER ABANDONED (a death: act/routes `abandon`) IS

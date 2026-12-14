@@ -654,16 +654,77 @@ def row_walkspeed(onsets) -> float | None:
     return sum(speeds) / len(speeds)
 
 
+# ONE WAY, RUN AFTER RUN. MEASURED 14-15 Dec on a Windows PC drawing 18
+# frames a second: "right" never gave a reading (six prompts with uneven
+# gaps), while "left" alone read 30.4, 31.3, 30.3, 31.1, 31.3, 31.5, 31.3 over
+# seven runs -- every three in a row within 4% -- for an account that walks
+# 32.2 at 62 frames a second. A speed buff cannot sit on three separate runs
+# alike, which is what the two-way check was for.
+ONE_WAY_RUNS = 3
+
+
+def over_runs(readings) -> float | None:
+    """The walking speed from the last ONE_WAY_RUNS runs' one-way readings
+    (oldest first), or None: fewer than that, or further apart than
+    ROW_SPEED_AGREE."""
+    last = [float(v) for v in readings][-ONE_WAY_RUNS:]
+    if len(last) < ONE_WAY_RUNS or max(last) - min(last) > ROW_SPEED_AGREE * min(last):
+        return None
+    return sum(last) / len(last)
+
+
+# MOST OF THE PAIRS, WHEN NOT ALL. MEASURED 14-15 Dec on a Windows PC drawing
+# 18 frames a second: a false prompt or a late one spoiled one pair in a pass
+# and the pass gave nothing. The run logs' own times, every pair two pads
+# apart from both ways pooled: run 8 gave 31.3, 30.8, 31.1, 35.7, 27.5; run 9
+# 31.6, 35.2, 31.6, 30.9, 25.0; run 11 31.3, 35.4, 30.3, 30.3, 29.6 -- three
+# of five or more within 4% of the middle one each time (31.1, 31.4, 30.4);
+# run 7 gave 31.2, 30.0, 41.3, 41.8, no three alike, and is refused. Only
+# asked when the strict two-way reading fails, so a PC that reads both ways
+# is measured as it was.
+ROW_POOL_PAIRS = 4                    # fewer pairs than this is no pool
+ROW_POOL_SHARE = 0.6                  # this share of them within ROW_POOL_AGREE
+# ONE PAIR IS GOOD TO ABOUT 4% THERE, so pairs are asked to sit within 8% of
+# the middle one, not 4% of each other. MEASURED 15 Dec, Windows run 20: pairs
+# 26.6, 31.1, 31.6, 33.6, 33.8 -- the middle one right, two within 4% of it,
+# four within 8% (mean 32.5). At 8% the five logged runs give 30.4, 31.1,
+# 31.4, 32.5 and refuse run 7 (30.0, 31.2, 41.3, 41.8: none near its middle),
+# every one within 4% of 31.5 for an account the preset would walk at 28.
+ROW_POOL_AGREE = 0.08
+
+
+def pooled_walkspeed(passes) -> float | None:
+    """Studs a second from every pair of onsets two pads apart in every pass
+    (each a list of times), when most agree with the middle one; else None."""
+    speeds = []
+    for onsets in passes:
+        times = [float(t) for t in onsets]
+        speeds += [2 * ROW_SLOT_STUDS / (b - a) for a, b in zip(times, times[2:]) if b > a]
+    speeds = sorted(v for v in speeds if ROW_SPEED_RANGE[0] <= v <= ROW_SPEED_RANGE[1])
+    if len(speeds) < ROW_POOL_PAIRS:
+        return None
+    middle = speeds[len(speeds) // 2] if len(speeds) % 2 else (
+        speeds[len(speeds) // 2 - 1] + speeds[len(speeds) // 2]) / 2
+    near = [v for v in speeds if abs(v - middle) <= ROW_POOL_AGREE * middle]
+    if len(near) < ROW_POOL_SHARE * len(speeds):
+        return None
+    return sum(near) / len(near)
+
+
 def measure_walkspeed(vin, frames, panel_seen, *, hold: float = ROW_SPEED_HOLD,
-                      clock=time.monotonic, sleep=time.sleep) -> tuple[float | None, str]:
+                      clock=time.monotonic, sleep=time.sleep,
+                      ways: dict | None = None) -> tuple[float | None, str]:
     """(the walking speed in studs a second, what was seen) from the hive row,
     standing on a pad: `a` for `hold`, `d` for twice that, `a` back. Presses
     only `a` and `d`. None unless both ways gave a reading and they agree
     (a speed buff that starts or ends in between spoils it)."""
+    looks: dict = {}                # how many looks each key's holds got
+
     def onsets(key: str, seconds: float) -> list[float]:
         out, was, began = [], None, clock()
         with vin.held(key):
             while clock() - began < seconds:
+                looks[key] = looks.get(key, 0) + 1
                 try:
                     frame = frames()
                     here = frame is not None and bool(panel_seen(frame))
@@ -675,15 +736,34 @@ def measure_walkspeed(vin, frames, panel_seen, *, hold: float = ROW_SPEED_HOLD,
         sleep(0.4)
         return out
 
-    left = row_walkspeed(onsets("a", hold))
-    right = row_walkspeed(onsets("d", 2 * hold))
-    onsets("a", hold)                                   # back to where it began
+    went_left, went_right = onsets("a", hold), onsets("d", 2 * hold)
+    left, right = row_walkspeed(went_left), row_walkspeed(went_right)
+    went_back = onsets("a", hold)                       # back to where it began
+    if ways is not None:                                # for `over_runs`
+        ways.update(left=left, right=right)
+    # THE RAW TIMES, SAID (14 Dec): on Windows this gave "left 30.4, right
+    # None" and "left 31.3" for an account measured at 32.3 here, and nothing
+    # kept said how many prompts came up or when. A rule for a slow picture
+    # is fitted to these, not guessed.
+    raw = (f"; prompts came up at left {[round(t, 2) for t in went_left]} s, "
+           f"right {[round(t, 2) for t in went_right]} s")
+    # HOW FINE THE TIMES ARE (14 Dec, Windows at 18 new pictures a second):
+    # a prompt is timed to the nearest look, so the looks a second say how
+    # far two readings can differ by the looking alone.
+    per_s = sum(looks.values()) / (4 * hold) if hold > 0 else 0.0
+    raw += f", at {per_s:.0f} looks a second"
+    if left is None or right is None or abs(left - right) > ROW_SPEED_AGREE * min(left, right):
+        pooled = pooled_walkspeed([went_left, went_right, went_back])
+        if pooled is not None:
+            return pooled, (f"most of the pad pairs alike, the back walk's "
+                            f"{[round(t, 2) for t in went_back]} s with them{raw}")
     if left is None or right is None:
         return None, (f"no reading (left {left and round(left, 1)}, right "
-                      f"{right and round(right, 1)}): fewer than three pads showed a prompt")
+                      f"{right and round(right, 1)}): fewer than three pads showed a "
+                      f"prompt, or its pairs disagreed{raw}")
     if abs(left - right) > ROW_SPEED_AGREE * min(left, right):
-        return None, f"the two ways disagree ({left:.1f} and {right:.1f} studs/s)"
-    return (left + right) / 2, f"{left:.1f} going left, {right:.1f} going right"
+        return None, f"the two ways disagree ({left:.1f} and {right:.1f} studs/s){raw}"
+    return (left + right) / 2, f"{left:.1f} going left, {right:.1f} going right{raw}"
 
 
 CLAIM_CONFIRM_POLLS = 10

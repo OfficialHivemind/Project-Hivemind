@@ -1419,6 +1419,24 @@ ANT_CHALLENGE_PHRASE = "spend 1 ant pass to play the ant challenge"
 
 
 
+
+def rescue_bag(reading, floor: int = 40_000) -> int:
+    """The bag a stranded rescue should act on: the counter's own number when
+    it read, else what the bar says. MEASURED 2026-12-14 (runs 1319, 1321):
+    twice a walk home from Pine Tree failed with a FULL bag, the log said "the
+    digits are illegible and the bar reads 100% — not empty", and the
+    Micro-Converter rescue took the unread number for 0 and gave up without a
+    word: two rejoins and two 13-million bags, 14 converters held. 0 only when
+    the bar itself says empty or nothing was read at all."""
+    value = int(getattr(reading, "value", 0) or 0)
+    if value > 0:
+        return value
+    fill = getattr(reading, "bar_fill", None)
+    if fill is None or float(fill) < 0.05:
+        return 0
+    capacity = int(getattr(reading, "capacity", 0) or 0)
+    return max(floor, int(float(fill) * capacity))
+
 def plain_error(exc) -> str:
     """An error as a new user can read it: a file that is simply not there
     yet (a first start has no var/quests.json, no var/bees.json) is "not
@@ -3443,6 +3461,16 @@ def main() -> int:
     parser.add_argument("--no-locator", action="store_true",
                         help="do not run the where-am-I reader. Used to take "
                              "it out of the picture while bisecting a fault")
+    parser.add_argument("--keep-frames-every", type=float, default=0.0, metavar="SECONDS",
+                        help="Look-only: save a picture of the game every SECONDS "
+                             "for the whole run, in var/kept/<start time>/, so a "
+                             "gather that leaves its field can be watched "
+                             "afterwards. Presses nothing. 0 (the default) keeps none.")
+    parser.add_argument("--frame-rate-in-field", action="store_true",
+                        help="Look-only: after the first pattern pass, measure "
+                             "the capture's frame rate for 3 s while the next "
+                             "pass walks, and say it in one line. Tells a slow "
+                             "game from a still start screen.")
     parser.add_argument("--farm-seconds", type=float, default=None,
                         help="Hard cap on how long one trip gathers. Test mode: a run started "
                              "with --farm-seconds 90 gathers for a minute and walks home, so a "
@@ -5804,6 +5832,46 @@ def main() -> int:
         extra = {}
         if args.farm_seconds is not None:
             extra["farm_seconds"] = args.farm_seconds
+        if args.keep_frames_every and args.keep_frames_every > 0:
+            # A PICTURE EVERY FEW SECONDS, the whole run (15 Dec: 8 of 22
+            # Windows gathers were credited a neighbouring field and the log
+            # cannot say whether the character walked there or the bees'
+            # loot named it). Its own thread, JPEG, nothing pressed; it ends
+            # with the process.
+            def _keep_frames(every=max(1.0, float(args.keep_frames_every))):
+                import cv2 as _cv2
+                folder = ROOT / "var" / "kept" / time.strftime("%Y%m%d-%H%M%S")
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    print(f"    keeping frames: not started ({exc})", flush=True)
+                    return
+                print(f"    keeping a frame every {every:.0f}s in {folder}", flush=True)
+                while not stop.is_set():
+                    try:
+                        frame = cap.capture()
+                        if frame is not None:
+                            _cv2.imwrite(str(folder / f"{time.strftime('%H%M%S')}.jpg"),
+                                         frame[:, :, :3], [_cv2.IMWRITE_JPEG_QUALITY, 80])
+                    except Exception:
+                        pass
+                    stop.wait(every)
+            threading.Thread(target=_keep_frames, name="keep-frames", daemon=True).start()
+        if args.frame_rate_in_field:
+            # ON ITS OWN THREAD, so the pass it measures walks as it would
+            # have. It shares the capture with the walk for those 3 s, which
+            # the "waited for the capture lock" figure of the live view shows.
+            def _rate_in_the_field():
+                def look():
+                    try:
+                        from hivemind.telemetry.framerate import field_line, measure
+                        print(f"    {field_line(measure(cap.capture))}", flush=True)
+                    except Exception as exc:
+                        print(f"    capture in the field: not measured "
+                              f"({type(exc).__name__})", flush=True)
+                threading.Thread(target=look, name="frame-rate-in-field",
+                                 daemon=True).start()
+            extra["after_first_pass"] = _rate_in_the_field
 
         # Claiming is not optional and is not a one-off. Bees only exist
         # once a hive is claimed, and it has to be claimed again on every
@@ -6068,11 +6136,39 @@ def main() -> int:
                     return
             except Exception:
                 pass
+            ways: dict = {}
             got, why = hive_mod.measure_walkspeed(
-                inp, cap.capture, lambda frame: banner.find(frame) is not None)
+                inp, cap.capture, lambda frame: banner.find(frame) is not None,
+                ways=ways)
             if got is None:
                 print(f"    walking speed: not measured on the hive row — {why}", flush=True)
-                return
+                # ONE WAY READ: kept, and three runs alike are the speed
+                # (act/hive.over_runs). No "at" is written, so the next run
+                # measures again.
+                one = [v for v in (ways.get("left"), ways.get("right")) if v is not None]
+                if len(one) != 1:
+                    return
+                try:
+                    from hivemind.files import atomic_write
+                    try:
+                        kept = json.loads(WALKSPEED_FILE.read_text())
+                    except (OSError, ValueError):
+                        kept = {}
+                    kept["one_way"] = (list(kept.get("one_way") or [])
+                                       + [round(one[0], 2)])[-hive_mod.ONE_WAY_RUNS:]
+                    atomic_write(WALKSPEED_FILE, json.dumps(kept))
+                except Exception as exc:
+                    print(f"    walking speed: could not keep the one-way reading ({exc})",
+                          flush=True)
+                    return
+                got = hive_mod.over_runs(kept["one_way"])
+                if got is None:
+                    print(f"    walking speed: one way read {one[0]:.1f}; kept "
+                          f"({kept['one_way']}) — {hive_mod.ONE_WAY_RUNS} runs alike "
+                          f"are taken as the speed", flush=True)
+                    return
+                why = (f"one way only, the last {hive_mod.ONE_WAY_RUNS} runs alike: "
+                       f"{kept['one_way']}")
             try:
                 from hivemind.files import atomic_write
                 atomic_write(WALKSPEED_FILE, json.dumps(
@@ -7258,9 +7354,19 @@ def main() -> int:
             found = (hotbar_items.find(frame, "micro_converter")
                      if frame is not None else None)
             slot = found.slot if found is not None else None
-            bag = int(getattr(hud.pollen(), "value", 0) or 0)
+            seen = hud.pollen()
+            bag = rescue_bag(seen)
             if slot is None or bag <= 0:
+                # SAID, not silent: a rescue that stands aside must say why
+                narrate(Log(message=("micro-converter rescue: not tried — "
+                                     + ("no Micro-Converter on the hotbar" if slot is None
+                                        else "the bag reads empty")
+                                     + " — the rejoin goes ahead"), source="homing"))
                 return False
+            if not int(getattr(seen, "value", 0) or 0):
+                narrate(Log(message=(f"micro-converter rescue: the counter did not read, "
+                                     f"the bar says {float(seen.bar_fill):.0%} full — "
+                                     f"acting on the bar"), source="homing"))
             # A GREYED TILE (vision/hotbar_items GREYED TILES) is pressed only
             # when the inventory counted some: x0 greyed is how it sat for most
             # of 2026-10-13, and a press there would wait MICRO_EMPTY_WAIT_S for
@@ -7307,7 +7413,11 @@ def main() -> int:
                     return False
             except Exception:
                 return False
-            bag = int(getattr(reading, "value", 0) or 0)
+            # THE BAR WHEN THE DIGITS DO NOT READ (`rescue_bag`): the rescue's
+            # twin, found by the Windows Claude's hunt the same day. A full
+            # bag is when the digits fail, and this took that for 0 and stood
+            # aside without a word. The worth below is judged on the estimate.
+            bag = rescue_bag(reading)
             if bag <= 0:
                 return False
             frame = cached_capture()
@@ -14857,7 +14967,7 @@ def main() -> int:
                 if line:
                     narrate(Log(message=line, source="errands"))
             except Exception as exc:
-                narrate(Log(message=f"B20 one plan: not scored ({exc})", source="errands"))
+                narrate(Log(message=f"B20 one plan: not scored ({plain_error(exc)})", source="errands"))
             return name
 
         def errand_profit_on() -> bool:
@@ -23953,7 +24063,7 @@ def main() -> int:
                     may_buy=bool(settings.bool("economy.buy")),
                     replace_live=GRIND_REPLACE_LIVE)
             except Exception as exc:
-                step = grinder_mod.Step("wait", f"its files could not be read ({exc})")
+                step = grinder_mod.Step("wait", f"its files could not be read ({plain_error(exc)})")
             said = step.said(slot)
             if step.do == "stop" and step.why != state.get("done"):
                 said = grinder_mod.STOPPED + step.why
@@ -24201,8 +24311,10 @@ def main() -> int:
                 return None
             gumdrop_buy["why"] = glue_why if glue else "a goo quest wants them"
             item, price = GUMDROP_BUY
-            tickets = held_count("tickets")
-            if tickets is None or tickets < price + TICKETS_KEEP:
+            tickets, unknown = held_or_unknown("tickets")
+            if tickets is None:
+                return skip(f"{unknown}, so the tickets held are not known")
+            if tickets < price + TICKETS_KEEP:
                 return skip(f"{tickets} tickets counted, and {price} + {TICKETS_KEEP} kept are wanted")
             if not surveyed_legs(GUMDROP_SHOP_SURVEY, GUMDROP_SHOP_LEGS):
                 return skip("the way to its counter has not read \"Open Shop\" yet")
@@ -24310,6 +24422,13 @@ def main() -> int:
             except (OSError, ValueError, KeyError, TypeError):
                 return None
 
+        def held_or_unknown(key: str) -> tuple:
+            """(count, '') or (None, why): `held_count` with its three kinds
+            of None told apart, and no row counted 0 only after a read to the
+            list's end (act/inventory.held_or_unknown). What SPENDS or
+            DECIDES on a count asks this one and says the why."""
+            return inventory_mod.held_or_unknown(INVENTORY_FILE, key)
+
         def tent_buy_due():
             """(item, price, why) the plan buys at the Ticket Tent now, or
             None: `economy.buy` on, not bought yet, no try in the last
@@ -24342,10 +24461,12 @@ def main() -> int:
                 why_not = not_in_the_catalogue(item, price)
                 if why_not:
                     return skip(why_not)
-                tickets = held_count("tickets")
-                if tickets is None or tickets < price:
+                tickets, unknown = held_or_unknown("tickets")
+                if tickets is None:
+                    return skip(f"the {item} costs {price:,} tickets and {unknown}")
+                if tickets < price:
                     return skip(f"the {item} costs {price:,} tickets and the last "
-                                f"inventory read says {tickets if tickets is not None else '?'}")
+                                f"inventory read says {tickets}")
                 key = f"ticket_tent_buy:{item}:{len(rows)}"
                 if not shop_look_due(key, tent_buy_gate, "buying at the Ticket Tent"):
                     return None
@@ -24920,12 +25041,21 @@ def main() -> int:
                 pass
             if not pro_shop_counter_legs():
                 return skip("the Pro Shop's counter has not been surveyed yet")
-            held = held_count("paper_planter") or 0
+            # AN INVENTORY NOT READ IS NOT "NONE HELD" (the same hunt): `held_count`
+            # is None for no file, an unparsable one AND no row, and `or 0`
+            # bought on all three. No row in a file that was read is 0 held.
+            held, unknown = held_or_unknown("paper_planter")
+            if held is None:
+                # (a read that stopped short of the list's end leaves no row
+                # too: act/inventory.write stores only what it counted)
+                return skip(f"{unknown}, so the Paper Planters held are not known")
             if held >= PAPER_PLANTERS_KEEP:
                 return skip(f"{held} held")
             want = min(PAPER_PLANTERS_PER_VISIT, PAPER_PLANTERS_KEEP - held)
-            seeds = held_count("sunflower_seed")
-            if seeds is not None and seeds < want:
+            seeds, unknown = held_or_unknown("sunflower_seed")
+            if seeds is None:
+                return skip(f"{unknown}, so the Sunflower Seeds held are not known")
+            if seeds < want:
                 return skip(f"{seeds} Sunflower Seed(s) held, {want} wanted")
             honey = hud.honey() if hasattr(hud, "honey") else None
             honey = getattr(honey, "value", honey)
@@ -26310,6 +26440,38 @@ def main() -> int:
                         level=(Level.INFO if (made or not why) else Level.WARN), source="items"))
             return True
 
+        def count_leftover_bees() -> bool:
+            """PAGES AN EARLIER PROCESS PICTURED AND NEVER COUNTED: counted
+            now, off the pad, nothing clicked (beemenu.left_uncounted), not
+            pictured again after BEES_RETRY_SECONDS. Once a process; True when
+            the count was started.
+            WITHOUT THE MODEL TOO (15 Dec): the header's count needs none.
+            AT START-UP TOO (15 Dec, Windows runs 14 and 15): this sat only in
+            `bees_due`, which is asked after a convert on the pad; both runs
+            missed their walk home, respawned, never converted, and the 12
+            pages of run 13 stayed uncounted."""
+            if bees_read.get("kept_tried"):
+                return False
+            bees_read["kept_tried"] = True
+            try:
+                tried = inventory_mod._tried(BEES_TRIED_FILE)
+                left = beemenu_mod.left_uncounted(tried, beemenu_mod.load(BEES_FILE),
+                                                  max_age=BEES_RETRY_SECONDS)
+            except Exception:
+                left = None
+            if left is None:
+                return False
+            left.header_only = not model.available()
+            narrate(Log(message=(f"bee menu: counting the {left.pages} page(s) an "
+                                 f"earlier process pictured and did not count "
+                                 f"({left.kept})"), source="hive"))
+            bees_read["tried"] = True
+            bees_read["thread"] = threading.Thread(
+                target=judge_the_bees, args=(left, float(tried.get("at") or 0.0) or None),
+                daemon=True, name="hivemind-bee-count")
+            bees_read["thread"].start()
+            return True
+
         def bees_due() -> bool:
             """The hive's bee menu, read when the owner wants it, the model can
             read, the last read and the last try are over BEES_SKIP_SECONDS
@@ -26334,34 +26496,20 @@ def main() -> int:
             last = float(beemenu_mod.load(BEES_FILE).get("read_at") or 0.0)
             if not fresh and 0 <= time.time() - last < BEES_SKIP_SECONDS:
                 return skip(f"read {(time.time() - last) / 60:.0f} min ago", "recent")
-            # PAGES AN EARLIER PROCESS PICTURED AND NEVER COUNTED: counted now,
-            # off the pad, nothing clicked (beemenu.left_uncounted), not
-            # pictured again after BEES_RETRY_SECONDS
-            if not bees_read.get("kept_tried") and model.available():
-                bees_read["kept_tried"] = True
-                try:
-                    tried = inventory_mod._tried(BEES_TRIED_FILE)
-                    left = beemenu_mod.left_uncounted(tried, beemenu_mod.load(BEES_FILE),
-                                                      max_age=BEES_RETRY_SECONDS)
-                except Exception:
-                    left = None
-                if left is not None:
-                    narrate(Log(message=(f"bee menu: counting the {left.pages} page(s) an "
-                                         f"earlier process pictured and did not count "
-                                         f"({left.kept})"), source="hive"))
-                    bees_read["tried"] = True
-                    threading.Thread(target=judge_the_bees,
-                                     args=(left, float(tried.get("at") or 0.0) or None),
-                                     daemon=True, name="hivemind-bee-count").start()
-                    return False
+            # the pages an earlier process pictured and never counted (a
+            # no-op when the start-up below already looked)
+            if count_leftover_bees():
+                return False
             failed = not bool(inventory_mod._tried(BEES_TRIED_FILE).get("ok", True))
             why = "" if fresh else inventory_mod.not_due(
                 BEES_TRIED_FILE, BEES_RETRY_SECONDS if failed else BEES_SKIP_SECONDS,
                 code_paths=BEES_CODE)
             if why:
                 return skip(why, "tried" if why.startswith("tried") else None)
-            if not model.available():
-                return skip(f"the vision model is not available ({model.reason})")
+            # WITHOUT THE MODEL, THE HEADER ALONE (act/beemenu `header_only`,
+            # ROADMAP 18c CP2): the bee count is tesseract's, and the gates
+            # need nothing else. Before 14 Dec this skipped the whole read.
+            bees_read["header_only"] = not model.available()
             if not bag_is_empty_enough(hud.pollen()).ok:
                 return skip("the bag is not empty")
             return True
@@ -26370,17 +26518,24 @@ def main() -> int:
             began = time.time()          # what the counts are true of (beemenu.write)
             bees_read["tried"] = True
             bees_read["dirty_tried"] = inventory_mod.dirty(BEES_FILE)
+            header_only = bool(bees_read.get("header_only"))
             narrate(Log(message=("reading the hive from the bee menu — on the pad "
                                  "with the bag empty; nothing in the list is "
-                                 "clicked"), source="hive"))
+                                 "clicked"
+                                 + (" — the vision model is not available, so only "
+                                    "the header's bee count is read" if header_only
+                                    else "")), source="hive"))
             try:
                 got = beemenu_mod.read_bees(
-                    inp, cap.capture, ask_model, defer=True,
+                    inp, cap.capture,
+                    beemenu_mod.header_ask if header_only else ask_model,
+                    defer=True,
                     on_note=lambda t: print(f"    {t}", flush=True))
             except Exception as exc:        # reading it must never end a run
                 narrate(Log(message=f"bee menu: could not read it ({exc})",
                             level=Level.WARN, source="hive"))
                 got = beemenu_mod.BeeRead(reason=f"it raised {exc}")
+            got.header_only = header_only
             # THE TRY, WRITTEN AS NOT YET READ until the rows are counted
             # (`judge_the_bees`): a process that ends first -- a rejoin, a
             # stop -- leaves an hour's wait (BEES_RETRY_SECONDS) for the next
@@ -26406,8 +26561,10 @@ def main() -> int:
                 # THE ROWS ARE READ OFF THE PAD: a model call for each row's
                 # name and count, on the pages already in memory, while the
                 # next trip goes out (act/beemenu.count_held).
-                threading.Thread(target=judge_the_bees, args=(got, began), daemon=True,
-                                 name="hivemind-bee-count").start()
+                bees_read["thread"] = threading.Thread(
+                    target=judge_the_bees, args=(got, began), daemon=True,
+                    name="hivemind-bee-count")
+                bees_read["thread"].start()
             if got.menu_open and inp.stale:
                 narrate(Log(message=("the bee menu may still be open — you had the "
                                      "controls during the read, so it is left to you"),
@@ -26422,8 +26579,9 @@ def main() -> int:
         def judge_the_bees(got, taken_at=None) -> None:
             vision_burst["n"] += 1
             try:
-                beemenu_mod.count_held(got, ask_model,
-                                       lambda t: print(f"    {t}", flush=True))
+                beemenu_mod.count_held(
+                    got, beemenu_mod.header_ask if getattr(got, "header_only", False)
+                    else ask_model, lambda t: print(f"    {t}", flush=True))
             except Exception as exc:
                 narrate(Log(message=f"bee menu: could not read its rows ({exc})",
                             level=Level.WARN, source="hive"))
@@ -26512,9 +26670,24 @@ def main() -> int:
         # It belongs after a confirmed convert, when the character is standing
         # on its own pad and a failed walk back costs a trip rather than the
         # session. See docs/GAPS.md #6.
+        # THE LEFTOVER BEE MENU PAGES, counted at start-up: no pad, nothing
+        # clicked (`count_leftover_bees`). Only when the owner wants the read.
+        try:
+            if bool(settings.bool("hive.read_bees")):
+                count_leftover_bees()
+        except Exception as exc:
+            narrate(Log(message=f"bee menu: could not look for leftover pages ({exc})",
+                        level=Level.WARN, source="hive"))
         print(f"\n  === farming: {args.cycles or 'unlimited'} cycles, "
               f"pattern {args.pattern} ===", flush=True)
         report = loop.run(cycles=args.cycles)
+        # A COUNT STILL GOING gets a bounded wait (beemenu.wait_for_count), so a
+        # short run does not end 2 s after its pages were pictured. Not when a
+        # person took the mouse or keyboard: then the teardown comes first.
+        if not inp.stale:
+            gave_up = beemenu_mod.wait_for_count(bees_read.get("thread"))
+            if gave_up:
+                narrate(Log(message=gave_up, level=Level.WARN, source="hive"))
         if focus_guard is not None:
             focus_guard.ending = True     # no "click its window" from here on
         stop.cause(*runend.from_report(report.stopped_because))

@@ -411,6 +411,44 @@ afterwards, because it releases any key that may still be held.
 - Does it fight your real mouse? Does it ever type into another window? Tell
   us exactly what happened.
 
+### The report form
+
+Copy this, fill it in, and send it with the debug bundle (below). It is the
+eight things we went looking for after every failed run on the first Windows
+test day; each one answered a question that otherwise took a second message.
+Lines 2, 3, 4 and 6 are text the bot printed: **paste them, do not retype or
+summarise them.** Leave a line empty rather than guess.
+
+```
+HIVEMIND TEST REPORT
+1. Version and PC:      (Help page's version line; Windows or Linux; first run
+                         after installing, or run number __ today)
+2. The exit line:       (the log's last line that begins "RUN END")
+3. The 30 lines before it:
+                        (paste them)
+4. The doctor's LAST line, from before this run:
+                        (it begins "Do not press Start yet:" or says how many
+                         to fix and how many warnings)
+5. The screen when it went wrong, pick one:
+                        loading / hive pad / in a field / a game menu open /
+                        a Roblox error or "Disconnected" box / walking / other: __
+                        and one sentence: what you expected to see instead
+6. Four lines from the top of the log:
+                        the "screen check" line
+                        the "server.join" line
+                        the "capture:" line (frames a second)
+                        the "game settings:" line
+7. Pictures:            (the newest folder's name in var/incidents, and how
+                         many files are in var/badreads; the bundle carries them)
+8. You and the settings: time on your PC's clock; did you touch the mouse or
+                        keyboard, or switch window; anything changed from the
+                        safe preset (which setting, to what)
+```
+
+Take out your share link and your Roblox username before you paste (see
+[What not to share](#what-not-to-share)); the bundle does that for its own
+files, but not for text you paste yourself.
+
 ### The debug bundle
 
 One zip with what the team needs to debug a run: your newest logs, the

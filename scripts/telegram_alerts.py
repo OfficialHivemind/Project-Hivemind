@@ -404,15 +404,37 @@ def discord_send(text: str, image: Path | None = None, ping: bool | None = None,
     return ok
 
 
+# WHAT WAS SAID TO THE OWNER, AND WHETHER IT WENT (var/telegram_sent.jsonl).
+# MEASURED 2026-12-14: the bot bought a Hive Slot for 9.3 billion honey at
+# 15:21; the "Bought" alert's pattern matches that line; and seven hours later
+# nothing on the PC could say whether the message had reached him -- the
+# outbox was empty and the service's log holds only failures. One line a
+# message, the text as sent (an alert holds no secret; the token and chat id
+# never pass through here).
+# ponytail: append-only, no rotation; a busy day is a few hundred short lines.
+def note_sent(text: str, sent: bool, why: str = "", path: Path | None = None) -> None:
+    try:
+        path = path or var("telegram_sent.jsonl")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"at": round(time.time(), 1), "sent": bool(sent),
+                                 "why": str(why)[:200], "text": str(text)[:500]},
+                                ensure_ascii=False) + "\n")
+    except Exception:
+        pass                                 # the record is never worth a crash
+
+
 def send(text: str, keep: bool = True) -> None:
     """A line to their chat. Not sent for the network, it goes to the outbox
     (`keep`); with keep=False (the outbox's own retry) the error is raised."""
     try:
         api("sendMessage", chat_id=env()["TELEGRAM_CHAT"], text="🐝 " + text)
+        note_sent(text, True)
     except Exception as exc:                 # the alert is not worth a crash
         if not keep:
+            note_sent(text, False, f"retry failed ({type(exc).__name__})")
             raise
         kept = offline(exc) and outbox_add("telegram", text)
+        note_sent(text, False, f"{type(exc).__name__}" + (", kept in the outbox" if kept else ""))
         print(f"telegram: not sent ({exc}){KEPT if kept else ''}: {text}",
               file=sys.stderr, flush=True)
 
@@ -699,12 +721,23 @@ def learn_chat() -> None:
             time.sleep(30)
 
 
+PRICE_LINE = re.compile(r"^buying [^:]+: the (.+?) for ([\d,]+) honey")
+
+
 def triage(line: str, last_sent: dict, now: float, settings: Path | None = SETTINGS):
     """(kind, as a picture, message) for a run-log line they want to hear
     about, else None. The first alert whose pattern matches decides: switched
     off, or sent less than its gap ago (`last_sent`, per pattern), nothing is
     sent for the line. The settings are read only on a match."""
     text = re.sub(r"^\s*\d\d:\d\d:\d\d  ", "", line.rstrip("\n"))
+    # THE PRICE THE BOT WAS CHARGED, NOT THE PANEL'S WORDS. MEASURED
+    # 2026-12-14 15:21: the alert said "Hive Slot for 9.Z29B Honey" (the
+    # panel, misread) when the line before the purchase had the exact figure,
+    # "the Hive Slot for 9,296,140,310 honey". That line is kept for the next
+    # "bought it" of the same item.
+    quoted = PRICE_LINE.match(text)
+    if quoted:
+        last_sent[PRICE_LINE] = quoted.groups()
     for kind, pat, msg, gap, photo in ALERTS:
         m = re.search(pat, text)
         if not m:
@@ -713,6 +746,9 @@ def triage(line: str, last_sent: dict, now: float, settings: Path | None = SETTI
             return None
         last_sent[pat] = now
         said = msg.format(*((g or "").strip() for g in m.groups()))
+        item, price = last_sent.get(PRICE_LINE) or ("", "")
+        if said.startswith("💸 Bought:") and item and item == m.group(1).strip():
+            said = f"💸 Bought: {item} for {price} honey."
         return kind, photo, review_text(said) if kind == "telegram.self_review" else said
     return None
 

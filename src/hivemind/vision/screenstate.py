@@ -407,7 +407,13 @@ def hud_present(frame: np.ndarray,
         return False
     median_h = float(np.median([g.h for g in glyphs]))
     median_w = float(np.median([g.w for g in glyphs]))
-    if any(g.h > median_h * SLASH_TALLER and g.w < median_w * SLASH_NARROWER
+    # AT THE SMALLEST FONT THE SLASH IS EXACTLY 0.8 OF A DIGIT. MEASURED
+    # 2026-12-15 on Windows (run 21, "1,069,197/12,440,610", 16 glyphs): the
+    # slash 4 px wide and 13 tall, the digits 5 wide and 9 tall -- 4 is not
+    # under 0.8 x 5, and 13 - 9 is over the long counter's 3 px below, so both
+    # tests said no with the pills in plain view and the run stopped "the game
+    # HUD did not appear" on its first bag over a million. So: at most 0.8.
+    if any(g.h > median_h * SLASH_TALLER and g.w <= median_w * SLASH_NARROWER
            for g in glyphs):
         return True
     # A LONG COUNTER HAS NO TALLER SLASH. MEASURED 2026-10-21 (run-1168):
@@ -599,6 +605,15 @@ MAKE_HONEY_TEMPLATE = "prompt_make_honey.png"
 # again (0.295 for this template on `attempt-330/...-00-start.jpg`). Either
 # banner means "on our own pad", so either template does.
 MAKE_HONEY_EMPTY_TEMPLATE = "prompt_make_honey_empty.png"
+# AND THE WINDOWS CLIENT'S. MEASURED 15 Dec with tools/prompt_score.py on 38
+# Windows pictures taken ON our own pad: the Linux cut scores 0.407 to 0.582
+# there (0.797 here), under the 0.55 it needs, on 33 of them. The prompt's box
+# is see-through and the client draws its text a little differently. A cut
+# from one of those pictures (234335) scores 0.69 to 0.87 on four others and
+# at most 0.48 on 1,586 pictures that are not this prompt (var/routes of runs
+# 1300-1399 here without their pad starts, and the Windows walks of tonight).
+MAKE_HONEY_EMPTY_TEMPLATES = (MAKE_HONEY_EMPTY_TEMPLATE,
+                              "prompt_make_honey_empty_win.png")
 MAKE_HONEY_THRESHOLD = 0.75
 MAKE_HONEY_BAND_ROWS = 260
 # THE EMPTY-BAG BANNER IS TRANSLUCENT, SO IT SCORES BY ITS BACKGROUND. MEASURED
@@ -658,16 +673,23 @@ def make_honey_present(frame: np.ndarray,
     if full is not None:
         found = templates_mod.find(frame, full, threshold=threshold,
                                    region=band) is not None
-    empty = _ui_template(MAKE_HONEY_EMPTY_TEMPLATE)
-    if not found and empty is not None:
+    if not found:
+        # the best of the cuts first; the words (tesseract, slow) only when
+        # none of them is sure
+        best = 0.0
         (ax, ay), (sx, sy) = MAKE_HONEY_EMPTY_AT, MAKE_HONEY_EMPTY_SLACK
-        th, tw = empty.shape[:2]
-        box = (max(0, ax - sx), max(0, ay - sy), tw + 2 * sx, th + 2 * sy)
-        match = templates_mod.find(frame, empty, threshold=MAKE_HONEY_EMPTY_UNSURE,
-                                   region=box)
-        if match is not None:
-            found = (float(match.score) >= MAKE_HONEY_EMPTY_THRESHOLD
-                     or empty_bag_banner_says_so(frame))
+        for name in MAKE_HONEY_EMPTY_TEMPLATES:
+            empty = _ui_template(name)
+            if empty is None:
+                continue
+            th, tw = empty.shape[:2]
+            box = (max(0, ax - sx), max(0, ay - sy), tw + 2 * sx, th + 2 * sy)
+            match = templates_mod.find(frame, empty, threshold=MAKE_HONEY_EMPTY_UNSURE,
+                                       region=box)
+            if match is not None:
+                best = max(best, float(match.score))
+        found = (best >= MAKE_HONEY_EMPTY_THRESHOLD
+                 or (best > 0.0 and empty_bag_banner_says_so(frame)))
     return found
 
 

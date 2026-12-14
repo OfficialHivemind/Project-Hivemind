@@ -49,6 +49,8 @@ class BeeRead(inventory.InventoryRead):
     # pad (`read_bees(defer=True)`)
     held: list = field(default_factory=list)
     counted_yet: bool = True
+    # no vision model: only the header's total is read (`count_bees`)
+    header_only: bool = False
     # the types whose row shows the dark star: a gifted one in the hive
     # (vision/beemenu gifted_star)
     gifted: set = field(default_factory=set)
@@ -103,7 +105,8 @@ def read_bees(vin, frames, ask, *, sleep=time.sleep, on_note=None,
 def count_held(result: BeeRead, ask, note) -> BeeRead:
     """`count_bees` on the pages `read_bees(defer=True)` held."""
     if not result.counted_yet:
-        count_bees(result.held, ask, note, result)
+        count_bees(result.held, ask, note, result,
+                   header_only=bool(getattr(result, "header_only", False)))
         result.counted_yet = True
         result.held = []
     return result
@@ -142,6 +145,28 @@ def left_uncounted(tried: dict, bees: dict, now: float | None = None,
                    kept=str(kept), complete=bool(tried.get("complete", True)))
 
 
+# HOW LONG THE RUN'S END WAITS for a count still going (run_farm, the
+# hivemind-bee-count thread). MEASURED on Windows 15 Dec, runs 9, 10 and 13:
+# a 1-cycle run pictured 12 pages and its process ended 2 s later, three times.
+COUNT_WAIT_SECONDS = 20.0
+
+
+def wait_for_count(thread, at_most: float = COUNT_WAIT_SECONDS,
+                   clock=time.monotonic) -> str | None:
+    """Wait at most `at_most` seconds for the counting thread at the run's
+    end. None when there was none, it had finished, or it finished in time;
+    otherwise the one line that says the wait gave up (the pages stay on disk
+    and `left_uncounted` hands them to the next run)."""
+    if thread is None or not thread.is_alive():
+        return None
+    began = clock()
+    thread.join(max(0.0, float(at_most)))
+    if not thread.is_alive():
+        return None
+    return (f"bee menu: gave up waiting for the count after {clock() - began:.0f}s "
+            f"at the run's end; the pages are kept and the next run counts them")
+
+
 def _ask(ask, image, question, note):
     try:
         return ask(image, question)
@@ -150,8 +175,44 @@ def _ask(ask, image, question, note):
         return None
 
 
-def count_bees(pages, ask, note, result: BeeRead, ocr=None) -> None:
+HIVE_MOST_BEES = 50          # a hive has 50 slots; a header past it was misread
+
+
+def header_ask(image, question=None, ocr=None):
+    """The model's stand-in for a header-only read: asked to write a page
+    down, it answers with the header tesseract read on it ("You Have N Bees",
+    "You've Discovered N Types of Bees") and nothing else; asked anything of
+    a row, it has no answer. MEASURED 14 Dec, the first live header-only read:
+    the menu opened and shut cleanly, and the read backed out with "neither
+    the page it opened on nor the top of the list reads like the bee menu
+    (read '')", because what proves a page is the bee menu was the model's
+    transcription too. The header is that proof, and it needs no model."""
+    if question not in (None, bm.TRANSCRIBE):
+        return None
+    try:
+        total, kinds = (ocr or bm.ocr_header)(image)
+    except Exception:
+        return ""
+    lines = ([f"You Have {int(total)} Bees"] if total is not None else []) \
+        + ([f"You've Discovered {int(kinds)} Types of Bees"] if kinds is not None else [])
+    return "\n".join(lines)
+
+
+def count_bees(pages, ask, note, result: BeeRead, ocr=None,
+               header_only: bool = False) -> None:
     """The counts of `pages` [(image, transcription)] into `result`.
+
+    `header_only` (ROADMAP 18c CP2, 14 Dec 2026): NO VISION MODEL. The total
+    is the header's and tesseract reads it, so a PC without the model (the
+    safe preset, any small graphics card) can still learn how many bees the
+    hive has, which is all the bee gates ask (`count_for_gates`). No row is
+    asked about: `counts` stays empty, nothing is judged from the rows, and
+    the gifted Hasty Bee's star is not looked for (the hive row measures the
+    walking speed instead). The total stands on two pages that agree, or on
+    one page whose header gave both its numbers and a total a hive can hold.
+    MEASURED the same day: "bee menu: not read — the vision model is not
+    available" on the second account here and on the Windows PC, and the
+    Windows runs then walked 15% long on a speed nothing could read.
 
     THE TOTAL is the header's, read by tesseract (vision/beemenu.ocr_header),
     believed when two pages' reads agree or one and a closed question do.
@@ -177,7 +238,7 @@ def count_bees(pages, ask, note, result: BeeRead, ocr=None) -> None:
             result.total_reads.append((i, total))
         if kinds is not None and result.types_seen is None:
             result.types_seen = kinds
-        if not hasattr(image, "shape"):
+        if not hasattr(image, "shape") or header_only:
             continue
         for _top, row in bm.row_crops(image):
             key = bm.match_name(_ask(ask, row, bm.ROW_NAME_QUESTION, note))
@@ -204,6 +265,9 @@ def count_bees(pages, ask, note, result: BeeRead, ocr=None) -> None:
         others = [t for _i, t in result.total_reads[1:]]
         if total in others:
             result.total = total
+        elif header_only:
+            if result.types_seen is not None and 1 <= int(total) <= HIVE_MOST_BEES:
+                result.total = total
         else:
             answer = _ask(ask, pages[i][0], bm.TOTAL_QUESTION, note)
             if inventory.inv.answer_count(answer) == total:

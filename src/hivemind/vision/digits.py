@@ -146,8 +146,10 @@ def segment(roi: np.ndarray, thresh: int = 170,
     out: list[Glyph] = [Glyph(x, y, w, h, mask[y:y + h, x:x + w].copy())
                         for x, y, w, h in (_lost_commas(kept, small, ref, mid_h)
                                            if lost_commas else ())]
+    commas = [g.x for g in out] + [x for x, _, _, h in kept if h < mid_h * 0.75]
     for x, y, w, h in kept:
         parts = int(round(w / typical)) if typical > 0 else 1
+        parts = _three_a_group(parts, (x, w, h), kept, commas, mid_h, typical)
         if w < typical * SPLIT_RATIO or parts < 2:
             out.append(Glyph(x, y, w, h, mask[y:y + h, x:x + w].copy()))
             continue
@@ -157,6 +159,37 @@ def segment(roi: np.ndarray, thresh: int = 170,
             x1 = x + int(round((k + 1) * step))
             out.append(Glyph(x0, y, x1 - x0, h, mask[y:y + h, x0:x1].copy()))
     return sorted(out, key=lambda g: g.x)
+
+
+# AFTER A COMMA COME THREE DIGITS. MEASURED 2026-12-15 on the Windows
+# client's 9 px Pollen font (runs 8, 14 and 17): in "12,440,610" the two 4s
+# touch and make one blob 16 px wide, which at 6 px a digit was cut in THREE,
+# so the group had four glyphs and read '??10', then '662' and '406' -- wrong
+# digits in the bag's size, which the "under 4% of the bag" respawn rule
+# divides by. A blob cut into more slices than its group has room for is cut
+# into what is left of the three.
+def _three_a_group(parts: int, blob, kept, commas, mid_h: float, typical: float) -> int:
+    x, w, h = blob
+    if parts < 2 or abs(h - mid_h) > mid_h * 0.2:
+        return parts
+    left = max((c for c in commas if c < x), default=None)
+    if left is None:
+        return parts                    # the leading group may be 1 to 3 long
+    others, edge = 0, x + w
+    for kx, _ky, kw, kh in kept:        # the digits to the right, to the next mark
+        if kx <= x:
+            continue
+        if (abs(kh - mid_h) > mid_h * 0.2 or kx - edge > typical * 1.5
+                or any(x < c < kx for c in commas)):
+            break
+        others, edge = others + 1, kx + kw
+    for kx, _ky, kw, kh in reversed(kept):   # and to the left, back to the comma
+        if kx >= x or kx <= left:
+            continue
+        if abs(kh - mid_h) <= mid_h * 0.2:
+            others += 1
+    room = 3 - others
+    return room if 1 <= room < parts else parts
 
 
 # A COMMA THE SIZE FILTER DROPPED. MEASURED 2026-10-22 on the 10-digit honey

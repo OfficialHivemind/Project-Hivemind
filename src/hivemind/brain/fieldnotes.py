@@ -443,6 +443,13 @@ class Note:
     #
     # Reset by `arrived`, so a route that starts working is forgiven at once.
     travel_failures: int = 0
+    # HOW MANY TRIPS WERE EVER SENT HERE (arrived or not). Kept so the report
+    # can tell a field the bot chose from one a walk merely passed over:
+    # run 5 on Windows (2026-12-14, Sunflower only) printed "best dandelion:
+    # 6,958 pollen in 3s (2,245/s over 1 visit)", three seconds of the walk
+    # out. 0 for notes saved before this was kept, which is why `crossed`
+    # also asks for under CROSSED_UNDER_SECONDS.
+    aimed: int = 0
     # WHEN THE LAST OF THEM WAS COUNTED (wall clock), so a route that changed
     # since is known to owe the field nothing (brain/decide QUEST_ROUTE_TRIAL).
     # 0.0 for failures counted before this was kept. Not reset by `arrived`.
@@ -634,13 +641,29 @@ class Note:
         """Have we gathered here at all, by measurement or by the feed?"""
         return self.proven or self.pays
 
+    @property
+    def crossed(self) -> bool:
+        """Was this field only walked over: never aimed at, and under
+        CROSSED_UNDER_SECONDS there in all? The pollen is real and stays on
+        the record; the rate is three seconds of a walk and is no opinion
+        about the field."""
+        return self.aimed <= 0 and self.seconds < CROSSED_UNDER_SECONDS
+
     def describe(self) -> str:
         pretty = self.field.replace("_", " ")
         if not self.pays:
             return f"{pretty}: nothing gathered here yet ({self.seconds:.0f}s)"
+        if self.crossed:
+            return (f"{pretty}: {self.pollen:,} pollen in {self.seconds:.0f}s, "
+                    f"crossed on the way (no trip aimed here)")
         return (f"{pretty}: {self.pollen:,} pollen in {self.seconds:.0f}s "
                 f"({self.rate:,.0f}/s over {self.visits} visit"
                 f"{'' if self.visits == 1 else 's'})")
+
+
+# Under this many seconds in a field no trip aimed at, the report says
+# "crossed on the way" (the lead's rule, STATUS 2026-12-14 22:15).
+CROSSED_UNDER_SECONDS = 10.0
 
 
 class FieldNotes:
@@ -765,6 +788,7 @@ class FieldNotes:
         note = self.notes.get(field) or self.notes.setdefault(field,
                                                               Note(field))
         note.travel_failures += 1
+        note.aimed += 1
         note.failed_at = time.time() if at is None else float(at)
         return note
 
@@ -838,6 +862,7 @@ class FieldNotes:
         note = self.notes.get(field) or self.notes.setdefault(field,
                                                               Note(field))
         note.travel_failures = 0
+        note.aimed += 1
         return note
 
     def died(self, field: str | None = None) -> Note | None:
@@ -982,8 +1007,9 @@ class FieldNotes:
             return "no fields recorded yet"
         head = (f"{len(self.notes)} field{'' if len(self.notes) == 1 else 's'} "
                 f"seen, {len(paying)} of them paying")
-        if paying:
-            head += f"; best {paying[0].describe()}"
+        chosen = [n for n in paying if not n.crossed]
+        if chosen:
+            head += f"; best {chosen[0].describe()}"
         if self.unattributed:
             head += (f" ({self.unattributed:,} samples discarded — "
                      "the game did not say where we were)")
@@ -1083,6 +1109,7 @@ class FieldNotes:
                        "visits": n.visits, "samples": n.samples,
                        "proven": n.proven, "deaths": n.deaths,
                        "travel_failures": n.travel_failures,
+                       "aimed": n.aimed,
                        "failed_at": round(n.failed_at, 1),
                        "missed": n.missed,
                        "home_failures": n.home_failures,
@@ -1132,6 +1159,7 @@ class FieldNotes:
             # hive re-claimed, and the route may well work this time.
             note.travel_failures = max(note.travel_failures,
                                        int(body.get("travel_failures", 0) or 0))
+            note.aimed += int(body.get("aimed", 0) or 0)
             note.failed_at = max(note.failed_at, float(body.get("failed_at", 0.0) or 0.0))
             if carry_home:
                 note.home_failures = max(note.home_failures,
@@ -1187,6 +1215,7 @@ class FieldNotes:
                          "sight_failures", "home_probes", "home_probe_at",
                          "last_seen"):
                 setattr(note, attr, max(getattr(note, attr), getattr(stray, attr)))
+            note.aimed += stray.aimed      # trips sent under either name
             note.proven = note.proven or stray.proven
             for colour, count in stray.petals.items():
                 note.petals[colour] = int(note.petals.get(colour, 0) + count)

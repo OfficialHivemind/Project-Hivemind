@@ -272,6 +272,11 @@ class _FrameKeeper:
             self._yellow = self._bearing = None
 
 
+# How far off centre the hive must be for a blocked forward walk to have a
+# side to go round by (the two measured were 406 and 576 px).
+SIDE_STEP_BEARING = 300
+
+
 def home_by_sight(vin, frames, read_panel, model=None, username: str = "", *,
                   sleep=time.sleep, stopped: Callable[[], bool] = lambda: False,
                   on_note=None, max_looks: int = MAX_LOOKS,
@@ -611,6 +616,16 @@ def home_by_sight(vin, frames, read_panel, model=None, username: str = "", *,
                 f"or ledge stands between here and the pads"
                 + (f"; the frames are in {keep.where}" if keep.where else ""))
             note(f"look {look}: {result.reason}")
+            # THE WAY ROUND IS SIDEWAYS, LOOK-ONLY. MEASURED 15 Dec, Windows
+            # run 19 trips 2 and 5 (frames-7): both stood on the field side of
+            # the white picket fence with the pads in plain view beyond it,
+            # the hive 406 and 576 px off centre, and walked forward into the
+            # fence. Nothing is walked on this yet; the line says what would be.
+            if abs(bearing) >= SIDE_STEP_BEARING:
+                note(f"look {look}: blocked would: step "
+                     f"{'d' if bearing > 0 else 'a'} along what blocks the way "
+                     f"(the hive is {abs(bearing)} px to that side) and try "
+                     f"forward again — look-only")
             keep.save(look, "blocked")
             break
         bracketed = (last_bearing is not None

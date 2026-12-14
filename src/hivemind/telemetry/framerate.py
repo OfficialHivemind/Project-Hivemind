@@ -77,3 +77,23 @@ def line(rate: Rate) -> str:
         said += (f" — walks are timed and were measured at {MEASURED_AT_FPS}: "
                  f"expect drift")
     return said
+
+
+def field_line(rate: Rate) -> str:
+    """The same measurement taken IN THE FIELD while the pattern walks (job
+    N7, `--frame-rate-in-field`). There the scene moves every frame the game
+    draws, so `fresh` is the game's own frame rate as this PC shows it, and
+    the warning goes by it. At the start screen a Windows PC said "276 frames
+    a second (17 of them new pictures)": 17 is a still screen or a slow game,
+    and only this line can tell which."""
+    if rate.grabs == 0:
+        return (f"capture in the field: no frame in {rate.seconds:.0f} s, so "
+                f"its frame rate was not measured")
+    said = (f"capture in the field, the pattern walking: {rate.fps:.0f} frames "
+            f"a second over {rate.seconds:.0f} s ({rate.fresh_fps:.0f} of them "
+            f"new pictures)")
+    if rate.fresh_fps < SLOW_FPS:
+        said += (f" — under {SLOW_FPS:.0f} new pictures a second with the "
+                 f"scene moving: the game is drawn slowly here; walks are "
+                 f"timed and were measured at {MEASURED_AT_FPS}")
+    return said
