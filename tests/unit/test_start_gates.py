@@ -74,10 +74,13 @@ def test_the_doctor_says_only_kde_plasma_is_supported(monkeypatch):
     assert doctor.desktop_check().name not in [c.name for c in doctor.environment("arch", "labwc")]
 
 
-def test_a_breaking_setting_is_marked_for_the_start_to_refuse(tmp_path):
+def test_a_breaking_setting_is_marked_for_the_start_to_refuse(tmp_path, monkeypatch):
+    monkeypatch.setattr(gameprefs, "WRITES", True)      # the write is Linux's; Windows only says
     path = tmp_path / "GlobalBasicSettings_13.xml"
     path.write_text('<int name="ControlMode">0</int><int name="PreferredTextSize">3</int>')
     lines = gameprefs.start_lines(False, path, running=lambda: False)
+    # Windows adds its look-only "would set" lines after these (dec14-g, AN)
+    lines = [line for line in lines if not line.startswith("would set ")]
     assert [line.startswith(gameprefs.BREAKS) for line in lines] == [True, False]
     fixed = gameprefs.start_lines(True, path, running=lambda: False)    # the fix clears it
     assert not any(line.startswith(gameprefs.BREAKS) for line in fixed)

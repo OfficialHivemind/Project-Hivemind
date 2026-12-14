@@ -422,6 +422,25 @@ def _health(kind: str, r: Reading) -> Reading:
     return r
 
 
+class NothingToConvert:
+    """`confirm_hive`'s answer when the way home was a respawn: False to
+    every caller that asks "am I at my hive, may E be pressed?" (E stays
+    unpressed), and `nothing_to_convert` says why in words, so the convert
+    step can say "nothing to convert after the respawn" instead of calling a
+    right decision a refusal."""
+    ok = False
+    text = None
+
+    def __init__(self, after: str = "after the respawn"):
+        self.nothing_to_convert = after
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return f"NothingToConvert({self.nothing_to_convert!r})"
+
+
 class HudReader:
     """The loop's only window onto the game: frames in, Readings out.
 
@@ -1220,6 +1239,9 @@ class FarmLoop:
         # (cycle, honey at the press, when the bag read empty) of a convert
         # that left at the empty bag, until `read_left_honey` reads it
         self._left_honey = None
+        # Set by `_convert_dwell` when `confirm_hive` answered NothingToConvert
+        # (the walk home ended in a respawn, which empties the bag).
+        self._nothing_left = False
         self.convert_confirm_seconds = float(convert_confirm_seconds)
         self.convert_prompts = int(convert_prompts)
         self.stall_after = float(stall_after)
@@ -2519,7 +2541,12 @@ class FarmLoop:
             self._emit(Thought(topic="farm", text=cycle.convert_note))
         else:
             pressed_at = self.clock()
+            self._nothing_left = False
             start = self._convert_dwell(cycle, report, pollen_before, honey_before)
+            # The walk home ended in a respawn: the bag is gone, nothing was
+            # owed, and the step is DONE, not failed (the same as the empty
+            # backpack above).
+            nothing_to_convert = nothing_to_convert or self._nothing_left
             # The pad's prompt hid the counter before the press
             # (BASELINE_READS); the dwell's read just after it is the start.
             if not honey_before.ok and start is not None:
@@ -2689,6 +2716,20 @@ class FarmLoop:
                 at_hive = False
                 cycle.convert_note = f"could not check for the hive: {exc}"
             seen = getattr(at_hive, "text", None)
+            emptied = getattr(at_hive, "nothing_to_convert", "")
+            if emptied:
+                # NOT A REFUSAL (the Windows run of 14 Dec 2026, 12:31:09):
+                # the walk home missed, the respawn emptied the bag and put
+                # the character on its own pad -- and this said "refused to
+                # press E: nothing confirmed a hive" beside "I am on our own
+                # hive pad (98% sure)", with the convert marked failed. E is
+                # still not pressed: there is nothing in the bag to turn in.
+                cycle.convert_note = (f"nothing to convert {emptied}: the bag "
+                                      f"went with it, so E was not pressed")
+                self._nothing_left = True
+                self._emit(Log(message=f"convert: {cycle.convert_note}",
+                               source="farm"))
+                return None
             if not bool(getattr(at_hive, "ok", at_hive)):
                 cycle.convert_note = (
                     "refused to press E: nothing confirmed a hive in front of "
@@ -3268,8 +3309,14 @@ class FarmLoop:
 
     # ---- what it is about to do, in words --------------------------------
     def _opening_line(self) -> str:
-        return (f"farming {' then '.join(self.out_routes)}, converting at "
-                f"{self.full_at:.0%} of the backpack")
+        # WITH A JOURNEY THE FIELD IS CHOSEN EACH TRIP, and `out_routes` is
+        # still the constructor's default here. MEASURED 2026-12-14: "farming
+        # from_hive_to_pine_tree_with_red_cannon" opened every run, under
+        # "settings pin the field to sunflower" on a new user's first start
+        # and on Linux runs that then farmed five other fields.
+        where = ("the field chosen for each trip" if getattr(self, "journey", None) is not None
+                 else " then ".join(self.out_routes))
+        return f"farming {where}, converting at {self.full_at:.0%} of the backpack"
 
     def _plan(self) -> str:
         return (f"out: {' then '.join(self.out_routes)} · pattern: "

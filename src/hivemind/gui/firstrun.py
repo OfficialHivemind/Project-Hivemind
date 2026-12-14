@@ -23,7 +23,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit,
                                QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout,
                                QWidget)
 
@@ -180,9 +181,10 @@ class AccountBox(QFrame):
     window's settings (`settings.set_value`, the one way to save). Without
     one (a test's stand-in window) it shows the defaults and saves nothing."""
 
-    def __init__(self, settings=None):
+    def __init__(self, settings=None, windows: bool | None = None):
         super().__init__()
         from ..world.settings import defaults
+        self.windows = os.name == "nt" if windows is None else windows
         self.setObjectName("Panel")
         self.settings = settings
         values = {**defaults(), **(getattr(settings, "values", None) or {})}
@@ -218,6 +220,53 @@ class AccountBox(QFrame):
             hint.setStyleSheet(f"color: {theme.S_DIM}; font-size: 12px;")
             box.addWidget(hint)
             self.inputs[key] = w
+        # WHICH SERVER (ROADMAP 18c CS3): a new tester with no Bee Swarm
+        # private server met the default only when the Servers drawer failed.
+        # The two choices that need nothing typed; a share link or a named
+        # server stays in Settings > Server and is shown here if already set.
+        from ..world.serverchoice import (readable_link, BY_LINK, MY_SERVER, NEEDS_YOUR_OWN, PUBLIC,
+                                           SHARE_LINK_HOW, windows_shows)
+        self.no_link = ""
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Which server Start joins"))
+        self.server = QComboBox()
+        # Windows joins by share link (no Servers drawer to click there)
+        offered = [BY_LINK, PUBLIC] if self.windows else [MY_SERVER, PUBLIC]
+        current = str(values.get("server.join") or MY_SERVER)
+        if self.windows:
+            # what Start will DO (serverchoice.windows_shows); shown, not saved
+            current, self.no_link = windows_shows(
+                current, readable_link(values.get("server.link") or ""))
+        self.server.addItems(offered + ([] if current in offered else [current]))
+        self.server.setCurrentText(current)
+        self.server.currentTextChanged.connect(lambda v: self._save("server.join", str(v)))
+        row.addWidget(self.server)
+        row.addStretch(1)
+        box.addLayout(row)
+        # THE SHARE LINK, on Windows: asked for here, masked like Settings'
+        # own field (dots: the window may be streamed), saved the same way
+        # when the typing is finished. Never shown, never logged.
+        self.link = None
+        if self.windows:
+            self.link = QLineEdit(str(values.get("server.link") or ""))
+            self.link.setEchoMode(QLineEdit.Password)
+            self.link.setPlaceholderText("paste your private server's share link")
+            self.link.setMinimumWidth(320)
+            self.link.editingFinished.connect(
+                lambda: self._save("server.link", self.link.text().strip()))
+            row.insertWidget(2, self.link)
+        self.server_hint = QLabel(SHARE_LINK_HOW if self.windows else
+                                  NEEDS_YOUR_OWN[:1].upper() + NEEDS_YOUR_OWN[1:] + ".")
+        self.server_hint.setWordWrap(True)
+        self.server_hint.setStyleSheet(f"color: {theme.S_DIM}; font-size: 12px;")
+        box.addWidget(self.server_hint)
+        # Windows with no link: what Start will do, said under the choice
+        self.public_note = None
+        if self.no_link:
+            self.public_note = QLabel(self.no_link[:1].upper() + self.no_link[1:] + ".")
+            self.public_note.setWordWrap(True)
+            self.public_note.setStyleSheet(f"color: {theme.S_DIM}; font-size: 12px;")
+            box.addWidget(self.public_note)
 
     def _save(self, key: str, value) -> None:
         if self.settings is not None:

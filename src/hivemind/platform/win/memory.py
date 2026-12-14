@@ -117,13 +117,20 @@ class WinMemory(Memory):
         return None
 
 
+def need_gb(kept: bool = False) -> float:
+    """The free memory a start wants: WIN_SAFE_TO_START_GB, a quarter of it
+    to attach to a kept game (already in memory). The ONE place the rule is:
+    `check` refuses on it and the doctor (cli/doctor_win) says it."""
+    return WIN_SAFE_TO_START_GB / 4 if kept else WIN_SAFE_TO_START_GB
+
+
 def check(what: str = "this", kept: bool = False) -> tuple[bool, str]:
     """Enough memory to start `what` on Windows: WIN_SAFE_TO_START_GB
     available (a quarter of it to attach to a kept game)."""
     memory = read()
     if memory.total_gb == 0.0:
         return True, "could not read the memory figures — proceeding"
-    need = WIN_SAFE_TO_START_GB / 4 if kept else WIN_SAFE_TO_START_GB
+    need = need_gb(kept)
     said = f"{memory.available_gb:.1f} GB available of {memory.total_gb:.0f}"
     if memory.available_gb < need:
         return False, (f"not enough memory to start {what}: {said}, it wants "

@@ -56,6 +56,8 @@ if [ "${PREVIEW:-}" ] && [ -z "${APP_SOURCE:-}" ]; then
   echo "PREVIEW=1 needs APP_SOURCE=<the public export>: a public build never packages the team tree" >&2; exit 1
 fi
 cp -r "$SRC/src/hivemind" "$A/src/"; cp "$SRC"/scripts/*.py "$A/scripts/"; cp -r "$SRC/data" "$A/"; cp "$SRC/pyproject.toml" "$A/"
+# the tester guide: Help's "Before you start" card reads its table (gui/beforestart)
+if [ -f "$SRC/docs/TESTING.md" ]; then mkdir -p "$A/docs"; cp "$SRC/docs/TESTING.md" "$A/docs/"; fi
 find "$A" -name __pycache__ -type d -prune -exec rm -rf {} +; rm -f "$A"/data/calib/*.local.yaml
 # 4. Tesseract, unpacked (not run) with 7z
 U=$B/tess-unpacked

@@ -226,7 +226,7 @@ from hivemind.act import hive as hive_mod               # noqa: E402
 from hivemind.platform import current as current_platform  # noqa: E402
 from hivemind.act.homing import home_by_sight, username_from  # noqa: E402
 from hivemind.brain.farm import (FLAT_COUNTER, FULL_AT, OFF_FIELD_STALL_S, FarmLoop,  # noqa: E402
-                                 HudReader, Rung, gather_tilt_from,
+                                 HudReader, NothingToConvert, Rung, gather_tilt_from,
                                  gather_zoom_from)
 from hivemind.vision import banner, buffs                      # noqa: E402
 from hivemind.vision.flow import GROUND_ROI              # noqa: E402
@@ -1111,6 +1111,42 @@ STALL_INCIDENT_EVERY = 300.0
 # before the run refuses to start (see `main`).
 START_MEMORY_LOOKS = 3
 START_MEMORY_GAP = 5.0
+
+
+def quests_switched_on(settings) -> bool:
+    """`quests.enabled`; a settings object that cannot answer counts as on,
+    so a broken read never silences the quest lines."""
+    try:
+        return bool(settings.bool("quests.enabled"))
+    except Exception:
+        return True
+
+
+def after_the_respawn(travelled, on_pad):
+    """`at_my_hive`'s answer once a stranded walk home ended in a respawn.
+    Before a trip (the route guard) the pad is the answer to the question
+    asked. After a trip the bag is gone: NothingToConvert, which is False to
+    every caller, and lets the convert step say so in its own words rather
+    than "refused to press E: nothing confirmed a hive"."""
+    if not travelled:
+        return bool(on_pad is True)
+    return NothingToConvert("after the respawn")
+
+
+def places_idle_line(uses: dict) -> str:
+    """The places table as ONE line when no place can be used this run
+    (every one switched off in Settings, or only ever read), else ''."""
+    if not uses:
+        return ""
+    off = sum(1 for use in uses.values() if use.startswith("switched off"))
+    read_only = sum(1 for use in uses.values() if use == "read only, never pressed")
+    if off + read_only != len(uses):
+        return ""
+    parts = [f"{off} switched off in Settings"] if off else []
+    if read_only:
+        parts.append(f"{read_only} only ever read, never pressed")
+    return (f"places: {len(uses)} known, none in use this run ({', '.join(parts)}); "
+            f"the full list prints once one is switched on")
 
 CANNON_RECORD_FILE = ROOT / "var" / "cannon.json"
 # FLIGHTS THAT NEVER LAND, TAKEN OUT OF choose_out. MEASURED 2026-10-20 over
@@ -3701,6 +3737,10 @@ def main() -> int:
             public_join, link_failed = chosen.public, chosen.link_failed
             if chosen.said != "joining your own private server":
                 print(f"  server.join: {chosen.said}", flush=True)
+            elif os.name != "nt":
+                # ROADMAP 18c CS3, look-only (Linux; Windows joins by link)
+                print(f"  server.join: my private server — {lastserver.NEEDS_YOUR_OWN}",
+                      flush=True)
     except Exception as exc:
         print(f"  server.join: could not read it ({type(exc).__name__}) — your own "
               f"private server", flush=True)
@@ -5730,6 +5770,13 @@ def main() -> int:
         # counter reads" with nothing to look at).
         hud.keeper = BadReadKeeper(ROOT / "var" / "badreads",
                                    say=lambda m: print(f"    {m}", flush=True))
+        # THE CAPTURE'S REAL FRAME RATE, said once (ROADMAP 18c CS4,
+        # telemetry/framerate). 3 s, look-only: it changes no walk.
+        try:
+            from hivemind.telemetry import framerate
+            print(f"  {framerate.line(framerate.measure(cap.capture))}", flush=True)
+        except Exception as exc:
+            print(f"  capture: frame rate not measured ({type(exc).__name__})", flush=True)
 
         pollen = hud.pollen()
         honey = hud.honey()
@@ -8618,8 +8665,8 @@ def main() -> int:
                     # After a trip the bag is gone and there is nothing to
                     # convert; before one (the route guard) the pad is the
                     # answer to the question asked.
-                    return bool(not last_plan.get("travelled")
-                                and bearings.on_my_pad() is True)
+                    return after_the_respawn(last_plan.get("travelled"),
+                                             bearings.on_my_pad())
                 # A WHIRLIGIG INSTEAD OF THE REJOIN: the stash keeps
                 # RESCUE_KEEP of them for exactly this. It keeps the bag, as
                 # the rejoin does, in seconds instead of 75 and without
@@ -8652,8 +8699,8 @@ def main() -> int:
                         "Micro-Converter or the rejoin",
                         max_bag=max(MICRO_RESCUE_MIN_BAG, MICRO_RESCUE_MIN_SHARE * held)):
                     homing["failures"] = 0
-                    return bool(not last_plan.get("travelled")
-                                and bearings.on_my_pad() is True)
+                    return after_the_respawn(last_plan.get("travelled"),
+                                             bearings.on_my_pad())
                 # A MICRO-CONVERTER, THEN THE RESPAWN: the bag converted where
                 # the character stands, and a respawn with nothing left to lose
                 # -- the owner's rule, a reset only with an empty bag -- keeps
@@ -8669,8 +8716,8 @@ def main() -> int:
                 if rescued and respawn_instead_of_rejoin(
                         "stranded, the bag converted by a Micro-Converter"):
                     homing["failures"] = 0
-                    return bool(not last_plan.get("travelled")
-                                and bearings.on_my_pad() is True)
+                    return after_the_respawn(last_plan.get("travelled"),
+                                             bearings.on_my_pad())
                 due = None
                 try:
                     due = _clock_due_at()
@@ -9809,6 +9856,14 @@ def main() -> int:
         colour = colour if worth_for(colour) else None
         print("  field colour preference: " + (f"a {colour} hive" if colour else
               "none (set your hive colour in Settings to prefer its fields)"), flush=True)
+        # WHAT THE BEE MENU SUGGESTS, while the setting is "not sure" (ROADMAP
+        # 18c CP3, brain/progression.hive_colour_would): said, never used.
+        try:
+            would = progression_mod.hive_colour_would(settings, ROOT / "var")
+            if would:
+                print(f"  {would}", flush=True)
+        except Exception as exc:              # a look-only line never ends a start
+            print(f"  hive colour would: not worked out ({exc!r})", flush=True)
         # The settings decide whether the planner chooses or a fixed field is
         # used. Read in the library (brain.decide.from_settings) rather than
         # here, so the control is wired into the system and not just into this
@@ -14071,17 +14126,7 @@ def main() -> int:
             log, ready = _used_log(), _ready_log()
             now = time.time()
             bees = _resources_bees()
-            print(f"  places, in the order they are used (the hive is known "
-                  f"to have {bees if bees is not None else 'an unknown number of'} "
-                  f"bees):", flush=True)
-            for name in PLACE_ROUTES:
-                known = errand_table.get(name)
-                hours = float(getattr(known, "every_hours", 0.0) or 0.0)
-                studs = next((e.studs for e in router.edges
-                              if e.name == PLACE_ROUTES[name][0]), 0.0)
-                panel = places.prompts.get(name) or ""
-                said = (f"{panel!r} names it" if expect_from_panel(name, panel)
-                        else f"{panel!r} does NOT name it" if panel else "unread")
+            def _use_of(name, known, hours) -> str:
                 if name in {m for m, _price, _words in mm_mod.GAMES.values()}:
                     # NOT "read only": the Memory Match errand plays these
                     # (play_memory_match) -- the label said "never pressed"
@@ -14104,6 +14149,33 @@ def main() -> int:
                     use = f"booster every {hours:g}h, before a trip it boosts"
                 else:
                     use = f"every {hours:g}h" if hours else "once"
+                return use
+
+            # WITH NOTHING IN USE, ONE LINE (the first Windows run, 14 Dec
+            # 2026: the safe preset printed 19 places with their studs and
+            # seconds, 16 of them "switched off" and 3 "read only", to an
+            # owner who had switched every one of them off).
+            uses = {}
+            for name in PLACE_ROUTES:
+                known = errand_table.get(name)
+                uses[name] = _use_of(name, known,
+                                     float(getattr(known, "every_hours", 0.0) or 0.0))
+            summary = places_idle_line(uses)
+            if summary:
+                print(f"  {summary}", flush=True)
+                return
+            print(f"  places, in the order they are used (the hive is known "
+                  f"to have {bees if bees is not None else 'an unknown number of'} "
+                  f"bees):", flush=True)
+            for name in PLACE_ROUTES:
+                known = errand_table.get(name)
+                hours = float(getattr(known, "every_hours", 0.0) or 0.0)
+                studs = next((e.studs for e in router.edges
+                              if e.name == PLACE_ROUTES[name][0]), 0.0)
+                panel = places.prompts.get(name) or ""
+                said = (f"{panel!r} names it" if expect_from_panel(name, panel)
+                        else f"{panel!r} does NOT name it" if panel else "unread")
+                use = uses[name]
                 seen = ready.get(name) if isinstance(ready.get(name), dict) else {}
                 last = float(log.get(name, 0.0) or 0.0)
                 due = None
@@ -22015,7 +22087,14 @@ def main() -> int:
                         print(f"  quests: could not build the hand-in queue "
                               f"({exc})", flush=True)
                     return
-            narrate(Log(message=f"reading the quest menu — {why}", source="quests"))
+            # QUESTS OFF: the menu is not opened, so nothing says it is being
+            # read and no next read is announced (the first Windows run, 14
+            # Dec 2026: "reading the quest menu", then "quests.enabled is
+            # off", then "the next quest read is due at 12:43"). What runs
+            # below is unchanged; only those two lines are held back.
+            quests_on = quests_switched_on(settings)
+            if quests_on:
+                narrate(Log(message=f"reading the quest menu — {why}", source="quests"))
             parsed: list = []
             try:
                 parsed = _read_the_quests()
@@ -22032,8 +22111,9 @@ def main() -> int:
             # WHEN THE NEXT ONE IS WORTH IT, from this read against the last
             # (brain/questclock): said, so a long wait is never a silent one.
             quest_clock.read(parsed or [])
-            narrate(Log(message=f"the next quest read is {quest_clock.describe()}",
-                        source="quests"))
+            if quests_on:
+                narrate(Log(message=f"the next quest read is {quest_clock.describe()}",
+                            source="quests"))
 
         def _read_the_quests() -> list:
             quests = read_quests(inp, cap.capture, read_screen,
@@ -26435,6 +26515,8 @@ def main() -> int:
         print(f"\n  === farming: {args.cycles or 'unlimited'} cycles, "
               f"pattern {args.pattern} ===", flush=True)
         report = loop.run(cycles=args.cycles)
+        if focus_guard is not None:
+            focus_guard.ending = True     # no "click its window" from here on
         stop.cause(*runend.from_report(report.stopped_because))
         print(f"\n  === report ===\n{report.describe()}", flush=True)
     finally:

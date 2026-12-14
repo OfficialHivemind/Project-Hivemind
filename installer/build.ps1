@@ -92,6 +92,12 @@ New-Item -ItemType Directory -Force (Join-Path $App "scripts") | Out-Null
 Copy-Item (Join-Path $Src "scripts\*.py") (Join-Path $App "scripts")
 Copy-Item -Recurse (Join-Path $Src "data") (Join-Path $App "data")
 Copy-Item (Join-Path $Src "pyproject.toml") $App
+# The tester guide: Help's "Before you start" card reads its table (gui/beforestart).
+$guide = Join-Path $Src "docs\TESTING.md"
+if (Test-Path $guide) {
+    New-Item -ItemType Directory -Force (Join-Path $App "docs") | Out-Null
+    Copy-Item $guide (Join-Path $App "docs")
+}
 Get-ChildItem -Recurse -Directory -Filter "__pycache__" $App | Remove-Item -Recurse -Force
 Remove-Item (Join-Path $App "data\calib\*.local.yaml") -ErrorAction SilentlyContinue  # this PC's calibration
 

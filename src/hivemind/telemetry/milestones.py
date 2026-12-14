@@ -84,7 +84,7 @@ PATTERNS = (
      "the Blender's finished craft was collected"),
     # brain/goals: "goals: the Hive Slot (bee 40) is ready to buy at the
     # Mountain Top Shop for 500,000,000 honey" (an example) -- kept once per goal (state)
-    ("goal_ready", re.compile(r"^goals: the (?P<what>.+?) is ready to buy"),
+    ("goal_ready", re.compile(r"^goals: the (?P<what>.+?) (?:is|are) ready to buy"),
      "the goals line: the HUD's honey (and the materials read) cover it"),
 )
 # kinds that are an inference however good the frame (see the docstring)

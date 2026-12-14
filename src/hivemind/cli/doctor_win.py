@@ -35,7 +35,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
-from .doctor import FAIL, OK, WARN, Check, ai_mode_check
+from .doctor import FAIL, MEMORY_SHORT, OK, WARN, Check, ai_mode_check
 from ..datapaths import VAR_ROOT, _PACKAGE_ROOT, local_appdata
 
 # Windows 10 1903 is build 18362 [verified: learn.microsoft.com Windows 10
@@ -187,9 +187,27 @@ def avast_found() -> str:
 def read_memory() -> tuple[float, float, float]:
     """(available GB, total GB, GB the bot wants free to start); the first
     two are 0 when psutil cannot say."""
-    from ..platform.win.memory import WIN_SAFE_TO_START_GB, read
+    from ..platform.win.memory import need_gb, read
     m = read()
-    return m.available_gb, m.total_gb, WIN_SAFE_TO_START_GB
+    return m.available_gb, m.total_gb, need_gb(game_kept())
+
+
+# run_farm's KEPT_SESSION_FILE (ROOT/var/night/session.json), the record the
+# start itself reads before its memory look.
+KEPT_SESSION = ("night", "session.json")
+
+
+def game_kept() -> bool:
+    """Is a game kept from the last run, by the start's own test
+    (platform kept_session on the same file)? Unsure is no: the doctor then
+    asks for the whole line, which a start with a kept game also passes."""
+    try:
+        from ..platform import current as platform_now
+        return platform_now.kept.kept_session(
+            VAR_ROOT.joinpath(*KEPT_SESSION),
+            platform_now.make_session().config_path) is not None
+    except Exception:                                  # noqa: BLE001
+        return False
 
 
 def panic_key() -> str:
@@ -369,6 +387,13 @@ def screen_checks() -> list[Check]:
     return checks
 
 
+# The key of a free-memory warning that is BELOW THE START'S OWN LINE
+# (platform/win/memory.check refuses there, exit 2). cli/doctor.report reads
+# it, so the doctor does not end on "Everything Hivemind needs is here" at a
+# reading where Play refuses. MEASURED 14 Dec 2026 on a 16 GB Windows 11 PC:
+# 1.1, 4.5, 0.5 and 2.1 GB free through one working day.
+
+
 def memory_check() -> Check:
     try:
         available, total, need = read_memory()
@@ -379,8 +404,9 @@ def memory_check() -> Check:
     said = f"{available:.1f} GB free of {total:.0f} GB"
     if available < need:
         return Check("environment", "free memory", WARN, said,
-                     f"the bot wants {need:.0f} GB free when Start is pressed: close big "
-                     "programs first (a browser with many tabs, another game)")
+                     f"the bot wants {need:g} GB free when Start is pressed: close big "
+                     "programs first (a browser with many tabs, another game)",
+                     key=MEMORY_SHORT)
     return Check("environment", "free memory", OK, said)
 
 

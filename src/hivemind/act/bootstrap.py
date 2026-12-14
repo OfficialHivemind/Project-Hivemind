@@ -484,8 +484,10 @@ def _launch_sober(session, private: bool, server, root: Path, say) -> subprocess
 # player has no app shell, so the Servers drawer act/join walks on Sober is
 # not there. A link -- the share link (server.link), the last server's, a
 # friend's -- or, with none, the place itself: a public server.
-WINDOWS_PUBLIC = ("no private server link set, joining a public Bee Swarm server "
-                  "(set Settings > Server > link to use your private server)")
+# The same sentence the first-run box and Settings show (lastserver.NO_LINK_PUBLIC).
+from ..platform.lastserver import NO_LINK_PUBLIC  # noqa: E402
+WINDOWS_PUBLIC = (f"{NO_LINK_PUBLIC} (paste your link in Settings > Server to use "
+                  f"your private server)")
 
 
 # WHAT THE WINDOWS START SAYS AND DOES WHILE IT WAITS FOR THE WINDOW (the lead's

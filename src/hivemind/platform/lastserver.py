@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..datapaths import newest_session_log, session_logs_dir, var
+from ..world import serverchoice as _words
 
 BSS_PLACE_ID = "1537690962"
 SESSION_LOGS = session_logs_dir()
@@ -129,11 +130,10 @@ def follow_user(text) -> "FollowUser | None":
 def share_link(text) -> "ShareLink | None":
     """The code out of a pasted share link (or the bare code), or the long
     private-server link's privateServerLinkCode, else None."""
-    import re
-    m = re.search(r"privateServerLinkCode=([0-9]+)", str(text or ""))
+    m = _words.LINK_CODE_LONG.search(str(text or ""))
     if m:
         return ShareLink(m.group(1), kind="link")
-    m = re.search(r"(?:code=)?\b([0-9a-f]{32})\b", str(text or ""))
+    m = _words.LINK_CODE.search(str(text or ""))
     return ShareLink(m.group(1)) if m else None
 
 
@@ -193,22 +193,28 @@ def note_result(server: LastServer, ok: bool, record: Path | None = None,
         pass
 
 
-# WHICH SERVER START JOINS (`server.join`, ROADMAP M11; the owner, 2026-10-16:
-# a link swapped into server.yaml did nothing, because act/join always clicks
-# the drawer's first blue Join -- their own private server).
-MY_SERVER, BY_LINK, BY_NAME, FOLLOW_ME = (
-    "my private server", "this share link", "a named server", "follow me")
-# A PUBLIC SERVER, for an account with no Bee Swarm private server: the game's
-# own link (act/bootstrap private=False), the join the server hop already uses.
-PUBLIC = "a public server"
-JOIN_CHOICES = [MY_SERVER, BY_LINK, BY_NAME, FOLLOW_ME, PUBLIC]
-# Said by the Servers drawer's failure (act/join): where the choice is. "If":
-# the same failure happens now and then on an account that has one.
-NO_PRIVATE_SERVER = (f'if you have no Bee Swarm private server, pick "{PUBLIC}" in '
-                     f'Settings > Server')
-# WINDOWS HAS NO DRAWER TO FALL BACK TO: a share link that failed would become
-# a public server with one log line, so the start stops and says this instead.
-LINK_DID_NOT_JOIN = "your share link did not join: copy a new one from Roblox"
+# THE CHOICE NAMES, THE SENTENCES AND WHAT A WINDOWS WINDOW SHOWS live in
+# world/serverchoice (words and pure choices, which the GUI may import; this
+# module it may not: tests/unit/test_layering.py). Imported back here so every
+# older `lastserver.BY_LINK` still reads the one definition.
+# (plain assignments: pyflakes counts an import nobody here uses as a fault)
+BY_LINK = _words.BY_LINK
+BY_NAME = _words.BY_NAME
+FOLLOW_ME = _words.FOLLOW_ME
+JOIN_CHOICES = _words.JOIN_CHOICES
+LINK_DID_NOT_JOIN = _words.LINK_DID_NOT_JOIN
+MY_SERVER = _words.MY_SERVER
+NEEDS_YOUR_OWN = _words.NEEDS_YOUR_OWN
+NO_LINK_PUBLIC = _words.NO_LINK_PUBLIC
+NO_PRIVATE_SERVER = _words.NO_PRIVATE_SERVER
+PUBLIC = _words.PUBLIC
+SEEN_ON_WINDOWS = _words.SEEN_ON_WINDOWS
+SHARE_LINK_HOW = _words.SHARE_LINK_HOW
+WINDOWS = _words.WINDOWS
+readable_link = _words.readable_link
+shown = _words.shown
+windows_choices = _words.windows_choices
+windows_shows = _words.windows_shows
 
 
 @dataclass(frozen=True)
@@ -226,11 +232,22 @@ class Target:
     link_failed: bool = False
 
 
-def target(join, link="", name="", *, last=None, failed=None) -> Target:
+def target(join, link="", name="", *, last=None, failed=None, windows=None) -> Target:
     """The server `server.join` asks for, or their own private server with the
     reason it fell back. `last()` is `last_server` and `failed(server)`
-    `tried_and_failed`, passed in for the tests."""
+    `tried_and_failed`, passed in for the tests.
+
+    ON WINDOWS A SAVED LINK IS USED (found reviewing dec14-h, 14 Dec 2026): the
+    schema's default is "my private server", which Windows cannot join (no
+    Servers drawer), so a new user who pasted their link and never touched the
+    choice was sent to a PUBLIC server while every window said "this share
+    link". With a readable `server.link`, "my private server" on Windows is
+    the share-link join. Not run in the game; the link join itself is the
+    path the three runs of that day used."""
     join = str(join or MY_SERVER).strip()
+    if (WINDOWS if windows is None else windows) and join == MY_SERVER \
+            and share_link(link) is not None:
+        join = BY_LINK
     name = " ".join(str(name or "").split())
     last = last or last_server
     failed = failed or tried_and_failed

@@ -125,8 +125,33 @@ def _pretty(name: str) -> str:
     return str(name or "").replace("_", " ")
 
 
+def _at(row) -> str:
+    """'at the Blue HQ', or 'at its shop' for a goal whose shop has no name
+    (MEASURED 14 Dec 2026, the first Windows run: "ready to buy at the  for
+    1,337,500 honey", three times in 275 lines)."""
+    return f"at the {row.shop_label}" if row.shop_label else "at its shop"
+
+
+def _is(label: str) -> str:
+    """'are' for a goal named in the plural ("the Noob/Pro Shop tools")."""
+    return "are" if str(label).rstrip().lower().endswith("tools") else "is"
+
+
 def _slug(text: str) -> str:
     return "_".join(re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).split())
+
+
+BUYING_OFF = ("buying is off (Settings, economy.buy): the bot buys nothing and "
+              "keeps no honey back for a goal")
+
+
+def _buying_on(settings) -> bool:
+    """`economy.buy`; a settings object that cannot answer counts as on, so a
+    broken read never hides the buying list."""
+    try:
+        return bool(settings.bool("economy.buy"))
+    except Exception:
+        return True
 
 
 def hours_text(hours: float | None) -> str:
@@ -659,8 +684,8 @@ class Plan:
             return ("goals: every gear goal is owned"
                     if self.rows else "goals: none set")
         if row.state == READY:
-            return (f"goals: the {row.label} is ready to buy at the "
-                    f"{row.shop_label} for {row.cost:,} honey — "
+            return (f"goals: the {row.label} {_is(row.label)} ready to buy "
+                    f"{_at(row)} for {row.cost:,} honey — "
                     + (f"it waits: {row.waits}" if row.waits else
                        "the bot buys it at its next visit" if _bot_buys(row)
                        else "yours to buy")
@@ -946,7 +971,7 @@ def keep_within(plan: Plan, crafting=None, jelly_honey: int = 0,
 def _judge_row(row: Row, rate: Rate | None, tickets) -> None:
     """The state and the plain-English next step."""
     missing = row.missing
-    where = f"at the {row.shop_label}" if row.shop_label else "at its shop"
+    where = _at(row)
     if row.gate_ok is False:
         row.state = BLOCKED
         row.next_step = f"{row.gate}, so the shop cannot be reached yet"
@@ -1049,11 +1074,11 @@ def question(row: Row, plan: Plan):
     log line's title (`Watch._judge`). No longer sent as a card (2026-10-26)."""
     from ..telemetry.events import Option, Question
     if row.state == READY:
-        title = (f"Ready to buy the {row.label} at the {row.shop_label} for "
+        title = (f"Ready to buy the {row.label} {_at(row)} for "
                  f"{row.cost:,} honey")
     else:
-        title = (f"The honey for the {row.label} is there ({row.cost:,} at the "
-                 f"{row.shop_label}) — check the materials")
+        title = (f"The honey for the {row.label} is there ({row.cost:,} "
+                 f"{_at(row)}) — check the materials")
     context = (f"{plan.honey_line()}. "
                + (("Materials: " + ", ".join(n.describe() for n in row.needs)
                    + ". ") if row.needs else "No materials needed. ")
@@ -1676,8 +1701,20 @@ class Watch:
         """The buyer's list (brain/buyer), when it has changed."""
         try:
             from . import buyer
+            settings = self._settings()
+            # BUYING OFF SAYS SO ONCE, and nothing else (the first Windows
+            # run, 14 Dec 2026: "buying: honey ...; 1,337,500 of it kept" and
+            # "buying 1: ..." on the safe preset, whose owner chose no buying).
+            if not _buying_on(settings):
+                # its own flag: `replan` clears _said_shopping to say the
+                # list again, and "off" is said once a run, not once a re-plan
+                if not getattr(self, "_said_buying_off", False):
+                    self._said_buying_off = True
+                    self.say(BUYING_OFF)
+                return
+            self._said_buying_off = False     # switched on mid-run, then off: say it again
             shopping = buyer.from_files(plan, self.var_root, honey=self.honey,
-                                        settings=self._settings())
+                                        settings=settings)
             key = tuple((p.key, p.ready, p.can_buy, p.blocked.split(":")[0])
                         for p in shopping.purchases)
             if key == self._said_shopping:

@@ -219,6 +219,11 @@ def find_all(frame: np.ndarray, top: int | None = None,
     green[:, :WORLD_LEFT] = 0
     green[:, WORLD_RIGHT:] = 0
     bridged = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((1, BRIDGE_PX), np.uint8))
+    # NO BAR-GREEN PIXEL, NO BAR: nothing below can add one. MEASURED 2026-12-14
+    # by the Windows Claude: labelling an all-zero 1920x1080 mask alone cost
+    # 11.3 ms a call, and the three masks below go unused with it.
+    if not cv2.countNonZero(bridged):
+        return []
 
     white = (hsv[:, :, 2] >= WHITE_MIN_VALUE) & (hsv[:, :, 1] <= WHITE_MAX_SATURATION)
     pink = _band(hsv, PINK_HUE, PINK_MIN_SATURATION, PINK_MIN_VALUE)

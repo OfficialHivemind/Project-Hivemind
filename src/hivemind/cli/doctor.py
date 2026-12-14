@@ -337,6 +337,13 @@ def environment(family: str | None = None, compositor: str | None = None) -> lis
 # ---- what a beginner hits after the packages (U15 release gate) ------------
 # The Windows doctor has had these since 26 Oct (cli/doctor_win); on Linux a PC
 # with too little free memory only found out from a refused Start.
+# The key of a free-memory line that is UNDER THE START'S OWN LINE on either
+# platform (platform/memory.SAFE_TO_START_GB, platform/win/memory
+# .WIN_SAFE_TO_START_GB: the constants the start itself refuses on, read here
+# and never copied). `report` ends on one sentence saying Start will refuse.
+MEMORY_SHORT = "memory-short"
+
+
 def memory_check() -> Check:
     from ..platform.memory import SAFE_TO_START_GB, read
     m = read()
@@ -353,7 +360,8 @@ def memory_check() -> Check:
                "your PC is already short of memory, so Hivemind will not start")
         return Check("environment", "free memory", FAIL, said,
                      f"{why} (the game alone takes 3-4 GB). Close big programs first "
-                     "(a browser with many tabs, Discord, another game), then check again")
+                     "(a browser with many tabs, Discord, another game), then check again",
+                     key=MEMORY_SHORT)
     return Check("environment", "free memory", OK, said)
 
 
@@ -505,7 +513,7 @@ def calibration() -> list[Check]:
 def state() -> list[Check]:
     from ..world.settings import CONFIG, Settings
 
-    from ..platform.lastserver import BY_LINK, MY_SERVER, share_link
+    from ..platform.lastserver import BY_LINK, MY_SERVER, NEEDS_YOUR_OWN, share_link
 
     # WHICH SERVER START JOINS is `server.join` (platform/lastserver.target),
     # not the old server.yaml: a fresh install joins "my private server" with
@@ -518,6 +526,9 @@ def state() -> list[Check]:
                         f"'{join}', but there is no share link",
                         "paste the link in Settings > Server > Share link to join, or pick "
                         f"'{MY_SERVER}'. Until then it joins your own private server")]
+    elif join == MY_SERVER and not WINDOWS:
+        # ROADMAP 18c CS3, look-only: no check of the account, one plain line.
+        checks = [Check("state", "which server it joins", OK, f"{join} — {NEEDS_YOUR_OWN}")]
     else:
         checks = [Check("state", "which server it joins", OK, join)]
 
@@ -608,9 +619,34 @@ def report(checks: list[Check], family: str | None = None, colour: bool = False)
                for c in checks):
             lines.append("\n  That command does not fix every ✗ line: some need the fix"
                          "\n  written under them instead.")
-    if not failed:
+    stop = do_not_start(checks)
+    if stop:
+        lines.append("\n  " + stop)
+    else:
         lines.append("\n  Everything Hivemind needs is here.")
     return "\n".join(lines)
+
+
+def do_not_start(checks: list[Check]) -> str:
+    """THE LAST LINE when Start should not be pressed, '' when all is well.
+    One sentence beginning "Do not press Start yet:" that names the FIRST
+    thing to fix: the first FAIL in the report's own order, else a free-memory
+    line under the start's (a warning on Windows, where it moves by the
+    minute). A tester reads the last line, not thirty ticks (the Windows
+    doctor of 14 Dec 2026 ended "Everything Hivemind needs is here" at 0.5 GB
+    free, where Start refuses)."""
+    first = next((c for c in checks if c.status == FAIL), None)
+    short = next((c for c in checks if c.key == MEMORY_SHORT and c.status != OK), None)
+    if first is None and short is None:
+        return ""
+    if first is None or first is short:
+        return (f"Do not press Start yet: it will refuse, {short.detail}. Close "
+                "something large first (a browser with many tabs, another game).")
+    what = " ".join(str(first.fix or first.detail or "see its line above").split())
+    more = sum(1 for c in checks if c.status == FAIL) - 1
+    # plain ASCII: this line is read piped through PowerShell 5.1 too (`plain`)
+    return (f"Do not press Start yet: {first.name}: {what}"
+            + (f" ({more} more to fix above.)" if more else ""))
 
 
 # THE MARKS IN PLAIN ASCII where the reader cannot show them. MEASURED

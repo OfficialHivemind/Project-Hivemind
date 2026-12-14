@@ -628,9 +628,16 @@ class FocusGuard:
         self.controls, self.focused, self.say = controls, focused, say
         self.ours: int | None = None       # controls.commands just after our pause
         self.pauses = 0
+        # Set once the farm loop has returned (run_farm): the teardown takes
+        # the window away itself, and "click its window" then asks the owner
+        # for something the bot is about to undo (the Windows runs of 14 Dec
+        # 2026: the last line before "torn down" in 3 runs of 3).
+        self.ending = False
 
     def lost(self, why: str = "Roblox is not the window in front") -> None:
         c = self.controls
+        if self.ending:
+            return
         with c._lock:
             if self.ours is not None or c.paused or c.handed_over or c.stopped:
                 return

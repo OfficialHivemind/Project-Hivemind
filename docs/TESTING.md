@@ -56,6 +56,27 @@ Please also know:
 
 ## Before you start
 
+### The ten things, in order
+
+Written from the first three Windows runs (14 Dec 2026). The Windows column is
+what stopped or surprised a new PC, in the order it happened. The Linux column
+is the same ten for Linux, each written out in full (the app's Help page shows
+one column, so no cell may lean on the other); *(from the lead)* marks what was
+not checked on the Windows PC that wrote this.
+
+| # | Windows | Linux |
+|---|---------|-------|
+| 1 | **Close Roblox before you press Start.** Hivemind opens its own; with yours open it refuses ("you are playing Roblox"). | **Close Roblox before you press Start.** Hivemind opens its own; close any Roblox (Sober) window of your own first. |
+| 2 | **Windows joins by share link**, not by "my private server". In Roblox: Servers > your server > Configure > copy the share link, paste it in Settings > Server, and check that page reads "this share link". The link is a key to your server: do not post it anywhere. | Linux joins **"my private server"** from the Servers list, which needs a Bee Swarm private server of your own; without one pick **"a public server"**. A share link is not needed. *(from the lead)* |
+| 3 | Use one **1920x1080 screen at 100% scale**, and leave the Roblox window where the bot puts it. | The game runs in its own hidden 1920x1080 screen, so any monitor works. *(from the lead)* |
+| 4 | In Roblox's Settings set **Graphics Mode: Manual, Graphics Quality: 10**, and check it before your first session. | The bot sets Shift Lock itself; Graphics Quality it only warns about, so set it to 10 yourself. *(from the lead)* |
+| 5 | **Close big programs first.** Start refuses under 2 GB of free memory, and a browser with many tabs gets a 16 GB PC there. | **Close big programs first.** Start refuses under 6 GB of free memory (the game runs beside the bot's own screen), and a browser with many tabs is enough to get there. |
+| 6 | Run the doctor (`hivemind doctor`) and **read its last line**, not just the ticks. If it begins "Do not press Start yet:", fix that first. | Run the doctor (`hivemind doctor`) and **read its last line**, not just the ticks. If it begins "Do not press Start yet:", fix that first. |
+| 7 | First session: use the **safe preset** (Sunflower only; buying, item use, quests, combat and dispensers off; spend limit 0). The "not now" lines are the preset holding. | First session: use the **safe preset** (Sunflower only; buying, item use, quests, combat and dispensers off; spend limit 0). The "not now" lines are the preset holding. |
+| 8 | **Hands off the mouse and keyboard** while it runs: touching them stops the bot on purpose. F12 stops it from anywhere. | F12 stops it. Your own mouse and keyboard are free: the game is on its hidden screen. *(from the lead)* |
+| 9 | Expect these, and do not report them as new: the first trip may drift to the next field; a walk home can miss, and the bot then respawns and loses that bag; a few "unreadable counter" reads per run. | Expect these, and do not report them as new: the first trip may drift to the next field; a walk home can miss, and the bot then respawns and loses that bag; a few "unreadable counter" reads per run. |
+| 10 | When something goes wrong, send the log from the start to "RUN END" and the pictures in `var/badreads`, with what the screen looked like. A run that ends "exit 0, keys held: none" ended cleanly even if a trip in it failed. | When something goes wrong, send the log from the start to "RUN END" and the pictures in `var/badreads`, with what the screen looked like. A run that ends "exit 0, keys held: none" ended cleanly even if a trip in it failed. |
+
 ### Your PC
 
 **Windows**
@@ -462,6 +483,9 @@ replace each secret.
   not join: copy a new one from Roblox"; it does not go to a public server
   on its own. To use a public server, pick "a public server" in Settings >
   Server.
+- **Windows offers two server choices only**: "this share link" and "a public
+  server". "A named server" and "follow me" are Linux's for now; nobody has
+  seen either join on Windows, so Windows does not show them.
 - **Test your setup first.** "Test my setup" beside Start (or
   `hivemind check-game` on Linux) opens the game for a minute, checks the
   picture's size, reads Honey and Pollen, takes one short step, lets go of

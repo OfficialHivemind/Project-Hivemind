@@ -119,6 +119,32 @@ def hive_colour(settings) -> str | None:
     return value if value in HIVES else None
 
 
+# ---- what the hive's colour WOULD be (ROADMAP 18c CP3, look-only) ----------
+# ONE RULE (the lead, 14 Dec 2026): `brain/plan.hive_colour` is the only place
+# a colour is worked out from the bee menu, and it counts BEES. This says its
+# answer in one line while the owner's setting is "not sure"; no plan,
+# weighting or guide goes by the line.
+def hive_colour_would(settings, var_root) -> str:
+    """One look-only line, or '' when there is nothing to say: the owner HAS
+    set a colour (theirs is the answer), or the bee menu has not been read.
+
+        hive colour would: blue (2 red, 9 blue, 4 white bees)
+
+    A hive plan's rule calls no colour for (red and blue level, white not
+    ahead of both together) is said as not clear. Changes nothing."""
+    if hive_colour(settings) is not None:
+        return ""
+    from .plan import hive_colour as from_the_bees
+    colour, said = from_the_bees(var_root)
+    if "bees" not in said:                # "the hive has not been read yet"
+        return ""
+    if colour is None:
+        return (f"hive colour would: not clear ({said}) — nothing is changed; "
+                f"set it in Settings if you know")
+    return (f"hive colour would: {colour} ({said}) — nothing is changed; "
+            f"set your hive colour in Settings to use it")
+
+
 def _goals(data: dict) -> list:
     """[(stage index, goal)] in file order."""
     return [(i, g) for i, st in enumerate(data.get("stages") or [])

@@ -62,6 +62,15 @@ pytest -q tests/unit/test_<area>.py  # one area at a time
 - Many tests check source text (e.g. that a guard is wired in). If you
   rename something a test names, update the test with the reason.
 - Add one small test for any non-trivial logic you add.
+- **"Related tests" is not the full suite, and the report says which it was.**
+  A branch that touches `src/hivemind/gui/`, or adds an import from one
+  package into another, runs `tests/unit/test_layering.py` and
+  `tests/unit/test_lint.py` whatever else it runs: no test file names the
+  module you changed, so a run picked by name never includes them. (MEASURED
+  2026-12-14: three GUI files imported `platform.lastserver` across three
+  merged branches, each reported "related tests pass"; the first full run
+  found it.) Write the count and the word: "223 passed, related files only"
+  or "6,039 passed, full suite".
 - **On Windows, run the tests in UTF-8 mode:** `python -X utf8 -m pytest -q
   tests/unit`. Without it Python reads files as cp1252 and about 17 tests
   that read source or knowledge files fail with UnicodeDecodeError (MEASURED

@@ -130,8 +130,14 @@ def test_server_check_reads_server_join(monkeypatch):
         monkeypatch.setattr(settings_mod, "Settings", Fake)
         return doctor.state()[0]
 
+    # the line is Linux's (Windows joins by share link); this file also runs on Windows
+    monkeypatch.setattr(doctor, "WINDOWS", False)
     fresh = first_line({})
-    assert fresh.status == doctor.OK and "public" not in fresh.detail + fresh.fix
+    # still OK, and it now SAYS what that choice needs (ROADMAP 18c CS3, 14 Dec:
+    # the doctor said OK and the join failed late for an account with none)
+    from hivemind.platform import lastserver
+    assert fresh.status == doctor.OK
+    assert lastserver.NEEDS_YOUR_OWN in fresh.detail + fresh.fix
     assert first_line({"server.join": "my private server"}).status == doctor.OK
     no_link = first_line({"server.join": "this share link", "server.link": ""})
     assert no_link.status == doctor.WARN and "Share link to join" in no_link.fix

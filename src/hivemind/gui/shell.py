@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea,
                                QStackedWidget, QToolButton, QVBoxLayout,
                                QWidget)
 
+from ..world import serverchoice
 from . import gameicons, theme
 from .firstrun import RISK
 from .panels import report, settings as settings_panel
@@ -199,6 +200,18 @@ def game_icon(kind: str, name: str, size: int = 24) -> QLabel:
     return label
 
 
+def has_saved_link() -> bool:
+    """Is a readable share link saved? For what a Windows server choice shows
+    (serverchoice.shown). False when it cannot be read. The link is not kept."""
+    if not serverchoice.WINDOWS:
+        return False
+    try:
+        from ..world.settings import Settings
+        return serverchoice.readable_link(Settings().get("server.link") or "")
+    except Exception:
+        return False
+
+
 class HelpDot(QLabel):
     """The (?) beside a setting: its help shows on hover AND on a click. A
     Windows tester (2026-10-22) clicked it and nothing happened;
@@ -290,6 +303,8 @@ class SettingCard(QFrame):
             control.valueChanged.connect(lambda v: save(key, v))
         elif kind == "choice":
             control = QComboBox()
+            if key == "server.join" and serverchoice.WINDOWS:
+                choices = serverchoice.windows_choices(choices)   # no "my private server" there
             control.addItems([str(c) for c in choices])
             control.setMinimumWidth(130)
             control.currentTextChanged.connect(lambda v: save(key, v))
@@ -334,7 +349,7 @@ class SettingCard(QFrame):
             elif isinstance(c, (QSpinBox, QDoubleSpinBox)):
                 c.setValue(type(c.value())(value))
             elif isinstance(c, QComboBox):
-                c.setCurrentText(str(value))
+                c.setCurrentText(serverchoice.shown(self.key, value, has_saved_link()))
             else:
                 c.setText(str(value))
         except (TypeError, ValueError):
@@ -1339,6 +1354,15 @@ class HelpPage(QScrollArea):
             f"<b>{n}.</b>&nbsp; {html.escape(s)}" for n, s in enumerate(steps, 1)))
         start.body.setTextFormat(Qt.RichText)
         box.addWidget(start)
+        # THE TESTER GUIDE'S TEN LINES for this platform (gui/beforestart:
+        # read from docs/TESTING.md's table, no words of it in code)
+        from . import beforestart
+        ten = beforestart.rows()
+        self.before_start = None
+        if ten:
+            self.before_start = note(beforestart.TITLE, beforestart.as_html(ten))
+            self.before_start.body.setTextFormat(Qt.RichText)
+            box.addWidget(self.before_start)
         for title, text, _words in HELP_NOTES[1:]:
             box.addWidget(note(title, text))
         self.report = report.ReportCard()          # ROADMAP BUG-PACK
@@ -1368,6 +1392,8 @@ class HelpPage(QScrollArea):
         # what the search finds on this page: its notes, every word and its meaning
         self.terms = [(title, f"{text} {words}") for title, text, words in HELP_NOTES]
         self.terms += [(word, text) for word, text, *_ in GLOSSARY]
+        if ten:
+            self.terms.append((beforestart.TITLE, " ".join(ten) + " first run checklist tester"))
         self.terms.append((report.TITLE, " ".join(report.STEPS) + " " + report.SEARCH_WORDS))
 
 
@@ -2029,6 +2055,12 @@ class ShellWindow(MainWindow):
         if key == "gather.field":
             self._field_card = FieldCard(self.settings.values, self._save_card)
             return self._field_card
+        if key == "server.join" and serverchoice.WINDOWS and not blurb:
+            # Windows shows what Start will do; with no link, the line under it
+            blurb = serverchoice.windows_shows(
+                self.settings.values.get(key),
+                serverchoice.readable_link(self.settings.values.get("server.link") or ""))[1]
+            blurb = blurb[:1].upper() + blurb[1:] + ("." if blurb else "")
         if key == aimode.SETTING and not blurb:     # ROADMAP AI-N4: what the PC can run
             blurb = aimode.describe(aimode.load(), str(self.settings.values.get(key)))
         card = SettingCard(key, label, self.settings.values.get(key),
@@ -2251,7 +2283,9 @@ class ShellWindow(MainWindow):
                 elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
                     widget.setValue(type(widget.value())(value))
                 elif isinstance(widget, QComboBox):
-                    widget.setCurrentText(str(value))
+                    widget.setCurrentText(serverchoice.shown(
+                        key, value,
+                        serverchoice.readable_link(panel.values.get("server.link") or "")))
                 elif isinstance(widget, QLineEdit):
                     widget.setText(str(value))
             except (TypeError, ValueError):

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout
                                QLabel, QLineEdit, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
+from ...world import serverchoice
 from .. import theme
 from ..widgets import Card
 
@@ -323,8 +324,10 @@ class SettingsPanel(Card):
             widget.valueChanged.connect(lambda v, k=key: self._on_change(k, v))
         elif kind == "choice":
             widget = QComboBox()
+            if key == "server.join" and serverchoice.WINDOWS:
+                choices = serverchoice.windows_choices(choices)   # no "my private server" there
             widget.addItems([str(c) for c in choices])
-            widget.setCurrentText(str(default))
+            widget.setCurrentText(serverchoice.shown(key, default))
             # as wide as its longest choice, never under 170 (UI panel item 7)
             widget.setMinimumWidth(170)
             widget.setSizeAdjustPolicy(QComboBox.AdjustToContents)
@@ -354,6 +357,15 @@ class SettingsPanel(Card):
             widget.setFocusPolicy(Qt.StrongFocus)
             widget.installEventFilter(self)
         return widget
+
+    def _has_link(self) -> bool:
+        """Does this panel hold a readable share link? For what a Windows
+        server choice shows (serverchoice.shown)."""
+        try:
+            return serverchoice.readable_link(
+                (getattr(self, "values", None) or {}).get("server.link") or "")
+        except Exception:
+            return False
 
     def set_value(self, key: str, value) -> None:
         """Change a setting from elsewhere in the window, exactly as if it had
@@ -498,7 +510,7 @@ class SettingsPanel(Card):
                             f"{widget.value():g}")
                         value = widget.value()
                 elif isinstance(widget, QComboBox):
-                    widget.setCurrentText(str(value))
+                    widget.setCurrentText(serverchoice.shown(key, value, self._has_link()))
                 elif isinstance(widget, QLineEdit):
                     widget.setText(str(value))
                 self.values[key] = value

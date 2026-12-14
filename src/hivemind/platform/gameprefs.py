@@ -22,7 +22,8 @@ platforms (platform/wlr_session RC_XML, platform/win/session
 fullscreen_focused), whatever the game's own switch says.
 
 THE FIX (`guard.fix_game_settings`, default ON on Linux, where the write is
-built and measured; OFF on Windows, where it never writes yet) writes only the settings
+built and measured; on Windows it NEVER writes yet, whatever the setting holds:
+`would_lines` says what it would set, look-only) writes only the settings
 with one safe right value, only while the game is closed (Roblox writes the
 file itself and would put the old values back), after a dated backup beside
 it. The frame-rate cap and graphics level are never written: which value is
@@ -146,10 +147,43 @@ def problems(values: dict[str, str]) -> list[tuple[str, str, str, bool]]:
     return out
 
 
+# The Roblox PLAYER on Windows, lower case (Studio is another program and
+# keeps its own settings file, GlobalBasicSettings_13_Studio.xml).
+ROBLOX_PROCESSES = frozenset({"robloxplayerbeta.exe", "windows10universal.exe"})
+# WINDOWS WRITES NOTHING YET. `start_lines` there only SAYS what the fix
+# would set (`would_lines`), whatever guard.fix_game_settings holds: the
+# write was built and measured on Linux only, and the first Windows owner
+# asked that his Roblox settings are not changed.
+WRITES = not WINDOWS
+
+
+def process_names() -> set[str]:
+    """Every running program's name, lower case (a seam for the tests)."""
+    import psutil
+    return {(p.info.get("name") or "").lower() for p in psutil.process_iter(["name"])}
+
+
+def would_lines(path: Path, running=None) -> list[str]:
+    """LOOK-ONLY: one line for each setting the fix would write, and nothing
+    written. [] when there is nothing it could fix, or while the game is open
+    (it could not write then either; `fix` says so on the platform that writes)."""
+    running = running or game_running
+    todo = {n: RULES[n][1] for n, *_ in problems(read(path)) if RULES[n][1] is not None}
+    if not todo or running():
+        return []
+    return [f"would set {name} {value}, with a backup beside it (nothing was written)"
+            for name, value in todo.items()]
+
+
 def game_running() -> bool:
     """Is the game open? Unsure counts as open: the fix never writes then."""
     if WINDOWS:
-        return True     # ponytail: no Windows write yet; add after the Windows test PC shows the file
+        # The process list and nothing else (the file was seen on the Windows
+        # test PC on 14 Dec 2026). Unsure still counts as open.
+        try:
+            return bool(ROBLOX_PROCESSES & process_names())
+        except Exception:
+            return True
     from .startfails import flatpak_instances
     out = flatpak_instances()
     return not (out == "(nothing, exit 0)" or
@@ -175,23 +209,25 @@ def fix(path: Path, running=game_running) -> str:
     return f"set {', '.join(f'{n} {v}' for n, v in todo.items())} (backup {backup.name})"
 
 
-def start_lines(fix_on: bool, path: Path | None = None, running=game_running) -> list[str]:
+def start_lines(fix_on: bool, path: Path | None = None, running=None) -> list[str]:
     """What a start says about the game's settings, one line each."""
+    running = running or game_running
     path = path or settings_file()
     if path is None:
         return ["no saved Roblox settings found yet (the game writes them on its "
                 "first launch), so they are not checked"]
     try:
         found = problems(read(path))
-        if found and fix_on:
+        if found and fix_on and WRITES:
             done = fix(path, running)
             found = problems(read(path))
             lines = [f"fixing them: {done}"]
         else:
             lines = []
+        would = [] if WRITES else would_lines(path, running)
     except OSError as exc:
         return [f"could not read {path.name} ({exc})"]
     if not found:
         return lines + ["all as the bot was measured with"]
     return lines + [f"{BREAKS if breaks else ''}{wrong} -- {how}"
-                    for _, wrong, how, breaks in found]
+                    for _, wrong, how, breaks in found] + would

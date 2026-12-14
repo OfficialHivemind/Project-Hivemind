@@ -58,7 +58,8 @@ def test_no_cap_is_fine():
     assert gameprefs.problems({"FramerateCap": "0"}) == []
 
 
-def test_the_fix_writes_only_with_the_game_closed_and_keeps_a_backup(tmp_path):
+def test_the_fix_writes_only_with_the_game_closed_and_keeps_a_backup(tmp_path, monkeypatch):
+    monkeypatch.setattr(gameprefs, "WRITES", True)      # the Linux write; Windows only says
     path = _copy(tmp_path, ControlMode="0", FramerateCap="30")
     before = path.read_text(encoding="utf-8")
     assert "game is open" in gameprefs.fix(path, running=lambda: True)

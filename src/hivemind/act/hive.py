@@ -207,7 +207,10 @@ class ClaimResult:
         if not self.ok:
             return f"no hive claimed — {self.reason}"
         what = "claimed" if self.newly_claimed else "already ours"
-        return (f"slot {self.slot} after {self.hops} hops, {what} "
+        # A claim made by the panel alone has no slot number yet: words, not
+        # Python's None (the first Windows run: "hive: slot None after 2 hops").
+        slot = "slot not measured yet" if self.slot is None else f"slot {self.slot}"
+        return (f"{slot} after {self.hops} hops, {what} "
                 f"— confirmed by {self.confirmed_by}")
 
 
