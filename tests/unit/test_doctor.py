@@ -145,4 +145,4 @@ def test_missing_hyprland_on_mint_is_not_called_too_old(monkeypatch):
     monkeypatch.setattr(doctor, "which", lambda name: None)
     missing = {c.name: c for c in doctor.environment("debian", "hyprland")}["Hyprland 0.56+"]
     assert missing.detail == "not installed"
-    assert "too old" not in missing.fix and "not ready" in missing.fix
+    assert "too old" not in missing.fix and "apt install labwc" in missing.fix

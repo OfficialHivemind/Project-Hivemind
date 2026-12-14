@@ -198,7 +198,17 @@ def note_result(server: LastServer, ok: bool, record: Path | None = None,
 # the drawer's first blue Join -- their own private server).
 MY_SERVER, BY_LINK, BY_NAME, FOLLOW_ME = (
     "my private server", "this share link", "a named server", "follow me")
-JOIN_CHOICES = [MY_SERVER, BY_LINK, BY_NAME, FOLLOW_ME]
+# A PUBLIC SERVER, for an account with no Bee Swarm private server: the game's
+# own link (act/bootstrap private=False), the join the server hop already uses.
+PUBLIC = "a public server"
+JOIN_CHOICES = [MY_SERVER, BY_LINK, BY_NAME, FOLLOW_ME, PUBLIC]
+# Said by the Servers drawer's failure (act/join): where the choice is. "If":
+# the same failure happens now and then on an account that has one.
+NO_PRIVATE_SERVER = (f'if you have no Bee Swarm private server, pick "{PUBLIC}" in '
+                     f'Settings > Server')
+# WINDOWS HAS NO DRAWER TO FALL BACK TO: a share link that failed would become
+# a public server with one log line, so the start stops and says this instead.
+LINK_DID_NOT_JOIN = "your share link did not join: copy a new one from Roblox"
 
 
 @dataclass(frozen=True)
@@ -206,10 +216,14 @@ class Target:
     """Where Start goes. `server` rides Sober's argv (act/bootstrap's link
     path) or is None for the Servers drawer; `name` is the drawer row to join
     ("" = the first private Join, their own); `said` is the run log's line --
-    never the link, the code or a JobId, only digests."""
+    never the link, the code or a JobId, only digests. `public`: a public
+    server (bootstrap private=False). `link_failed`: the share link they set
+    did not join last time."""
     server: object | None
     name: str
     said: str
+    public: bool = False
+    link_failed: bool = False
 
 
 def target(join, link="", name="", *, last=None, failed=None) -> Target:
@@ -221,6 +235,8 @@ def target(join, link="", name="", *, last=None, failed=None) -> Target:
     last = last or last_server
     failed = failed or tried_and_failed
     own = "your own private server"
+    if join == PUBLIC:
+        return Target(None, "", "joining a public Bee Swarm server", public=True)
     if join == BY_LINK:
         linked = share_link(link)
         if linked is None:
@@ -230,7 +246,8 @@ def target(join, link="", name="", *, last=None, failed=None) -> Target:
             return Target(None, name, f"the share link (server {linked.digest}) did not "
                                       f"reach the world last time — "
                                       + (f"the drawer row '{name}'" if name else own)
-                                      + " instead (save a new link to try one again)")
+                                      + " instead (save a new link to try one again)",
+                          link_failed=True)
         return Target(linked, name, f"joining by the share link (server {linked.digest})"
                                     + (f", then the drawer row '{name}' if it lands "
                                        f"on the home" if name else ""))

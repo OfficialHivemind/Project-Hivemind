@@ -25,7 +25,7 @@ def go(**kw):
 
 
 def test_it_ships_look_only_and_off():
-    assert hop.HOP_LIVE is False
+    assert hop.HOP_LIVE is True           # live since 2026-12-10; server.hop is off by default
     entries = {e[0]: e for _, es in SECTIONS for e in es}
     assert entries["server.hop"][3] == hop.OFF
     assert entries["server.hop"][5] == hop.CHOICES
@@ -73,7 +73,7 @@ def test_the_start_order_is_one_shot_and_fresh():
     # stale, switched off, or look-only: home
     assert not hop.start_kind(s, NOW + hop.NEXT_FRESH_S + 1, hop_mode=hop.VICIOUS, live=True)[0]
     assert not hop.start_kind(s, NOW, hop_mode=hop.OFF, live=True)[0]
-    assert not hop.start_kind(s, NOW, hop_mode=hop.VICIOUS)[0]
+    assert not hop.start_kind(s, NOW, hop_mode=hop.VICIOUS, live=False)[0]
     # a kept game (a deploy) stays where it was
     kept = hop.start_kind(after, NOW + 90, hop_mode=hop.VICIOUS, live=True, kept=True)[1]
     assert hop.in_public(kept) and not hop.in_public(hop.went_home(kept))
@@ -145,7 +145,8 @@ def test_budget_and_mode_from_settings():
 def test_wired_into_the_run_and_the_window():
     farm = (ROOT / "scripts" / "run_farm.py").read_text()
     assert "hop_after_hunt(hunt_began)" in farm
-    assert re.search(r"bootstrap\.start\(private=not public_hop", farm)
+    assert re.search(r"bootstrap\.start\(\s*private=not \(?public_hop", farm)
+    assert "hop_mod.find_night(" in farm and "claim_then_hunt if public_hop" in farm
     shell = (ROOT / "src" / "hivemind" / "gui" / "shell.py").read_text()
     for key in ("server.hop", "server.hop_per_night", "server.hop_minutes", "server.hop_return"):
         assert f'("{key}"' in shell and key not in NOT_WIRED
@@ -172,7 +173,7 @@ def _raise(exc):
 
 
 def test_pick_ships_look_only():
-    assert hop.PICK_LIVE is False
+    assert hop.PICK_LIVE is True          # seen working on Sober 2026-12-10, 3 of 3
     assert "sortOrder=Asc" in hop.SERVERS_URL and "excludeFullGames=true" in hop.SERVERS_URL
 
 
@@ -263,3 +264,59 @@ def test_a_join_elsewhere_is_wrong_server():
     farm = (ROOT / "scripts" / "run_farm.py").read_text(encoding="utf-8")
     assert "hop_mod.landed(" in farm and "WRONG SERVER" in farm
     assert "hop would: join {said}" in farm and "hop_mod.choose(" in farm
+
+
+def test_the_night_finder_keeps_the_first_night_server_and_closes_the_day_ones():
+    """Live 2026-12-10: one public server in six was at night, 23 s a join."""
+    from types import SimpleNamespace
+    closed, said = [], []
+
+    def ready(name, ok=True):
+        return SimpleNamespace(ok=ok, reason="in game" if ok else "stuck", name=name,
+                               close=lambda: closed.append(name))
+
+    def listed(names):
+        return lambda state, now, count: ([(SimpleNamespace(digest=n), "2/6 players")
+                                           for n in names][:count], "listed")
+
+    got, server, state = hop.find_night(
+        {}, join=lambda s: ready(s.digest, ok=s.digest != "b"),
+        night_at=lambda r: r.name == "c", servers_fn=listed("abcd"), clock=lambda: 100.0,
+        say=said.append, sleep=lambda s: said.append(f"slept {s:g}"))
+    assert f"slept {hop.SETTLE_AFTER_FAIL_S:g}" in said and said.count(said[3]) == 1
+    said[:] = [x for x in said if not x.startswith("slept")]
+    assert got.name == "c" and server.digest == "c" and closed == ["a", "b"]
+    assert "is at night" in said[-1] and "by day" in said[1] and "did not open" in said[2]
+    assert set(state["tried"]) == {"a", "b", "c"}
+    # nothing at night within the tries: every game closed, the old hop goes on
+    closed.clear()
+    got, server, _ = hop.find_night({}, join=lambda s: ready(s.digest), night_at=lambda r: False,
+                                    servers_fn=listed("abc"), clock=lambda: 100.0, tries=2,
+                                    say=said.append)
+    assert got is None and server is None and closed == ["a", "b"]
+    # the list refused: nothing joined
+    got, _, _ = hop.find_night({}, join=lambda s: 1 / 0, night_at=lambda r: True,
+                               servers_fn=lambda st, now, n: ([], "too many requests"),
+                               say=said.append)
+    assert got is None and "no server to try (too many requests)" in said[-1]
+
+
+def test_the_night_finder_picks_a_server_with_company():
+    """Live 2026-12-10: 14 one-player servers in a row were by day."""
+    import random
+    rows = [{"id": f"00000000-0000-4000-8000-00000000000{n}", "playing": n, "maxPlayers": 6,
+             "fps": 60.0, "ping": 5} for n in range(1, 7)]
+    got = {hop.pick_lived_in(rows, {}, 100.0, rng=random.Random(i))["playing"] for i in range(40)}
+    assert got == {2, 3, 4}
+    assert hop.pick_lived_in(rows[:1], {}, 100.0) is None
+
+
+def test_a_stop_ends_the_night_finder_between_servers():
+    from types import SimpleNamespace
+    joined, said = [], []
+    listed = lambda state, now, count: ([(SimpleNamespace(digest=n), "2/6 players") for n in "abc"], "listed")
+    ready = lambda s: (joined.append(s.digest), SimpleNamespace(ok=True, close=lambda: None))[1]
+    got, _, _ = hop.find_night({}, join=ready, night_at=lambda r: False, servers_fn=listed,
+                               clock=lambda: 100.0, say=said.append,
+                               stopped=lambda: len(joined) >= 1)
+    assert got is None and joined == ["a"] and "stop requested" in said[-1]

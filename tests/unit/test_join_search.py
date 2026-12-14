@@ -1,5 +1,6 @@
 """When Bee Swarm's tile is not on the app's home, search for it -- but Enter
 only after the box reads back the query (2026-10-21)."""
+import pytest
 import numpy as np
 
 from hivemind.act import join
@@ -69,3 +70,42 @@ def test_the_top_result_is_opened_only_when_it_reads_bee_swarm_by_onett():
     assert hit is not None and hit.centre == (380, 320)
     assert join.top_result_is_bss(frame, ocr=lambda f, box: "Bee Swarm Simulator Ascended") is None
     assert join.top_result_is_bss(frame, ocr=lambda f, box: "Build A Bee Empire Sponsored") is None
+
+
+@pytest.mark.skipif(__import__("shutil").which("tesseract") is None, reason="tesseract is not installed")
+@pytest.mark.parametrize("name", ["search_results_2026-10-21.png",      # a 1280x720 page
+                                  "search_results_2026-12-09.png"])     # a 1920x1080 page, the new thumbnail
+def test_the_kept_results_pages_read_bee_swarm_by_onett_at_both_sizes(name):
+    """2026-12-09: the box was a share of the frame, so on a 1920x1080 page it
+    read the row below; with Bee Swarm's thumbnail changed that ended every join."""
+    import cv2
+    from pathlib import Path
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+    hit = join.top_result_is_bss(cv2.imread(str(fixtures / "join" / name)))
+    assert hit is not None and hit.centre == (380, 320)
+    assert join.top_result_is_bss(cv2.imread(str(fixtures / "screens" / "app_home.png"))) is None
+
+
+def test_the_grid_of_results_opens_only_the_tile_named_bee_swarm_simulator():
+    """13 Dec: the results became a grid; the real game is the tile named
+    exactly 'Bee Swarm Simulator' with thousands playing, not the test realm,
+    'Paradise!', the fan showcase or 'Steal a Bee Swarm Simulator'."""
+    import shutil
+    from pathlib import Path
+    import cv2
+    import numpy as np
+    from hivemind.act import join
+    if shutil.which("tesseract") is None:
+        pytest.skip("needs tesseract")
+    frame = np.full((1080, 1920, 3), 255, np.uint8)
+    frame[100:600] = cv2.imread(str(Path(__file__).resolve().parents[1]
+                                    / "fixtures" / "join_results_grid.jpg"))
+    hit = join.grid_result_is_bss(frame)
+    assert hit is not None and hit.centre == (418 + 135, 322 - 85)
+    # the same name with a tiny player count is a copy, not the game
+    fake = {"name": "Bee Swarm Simulator", "stats": "93% 1"}
+    ocr = lambda f, box: fake["name"] if box[3] - box[1] == 26 else fake["stats"]
+    assert join.grid_result_is_bss(frame, ocr=ocr) is None
+    fake["stats"] = "95% 88.8K"
+    assert join.grid_result_is_bss(frame, ocr=ocr) is not None
+    assert join.grid_result_is_bss(np.full((1080, 1920, 3), 255, np.uint8)) is None

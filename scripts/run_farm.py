@@ -62,7 +62,7 @@ from hivemind.brain.alive import (CLIENT_WAIT_AT_MOST, DeathWatch, SessionCap,
 from hivemind.brain.controls import Controls, FocusGuard, GuardedInput as CoreGuardedInput
 from hivemind.brain.decide import (ROUTER_ALIASES, Situation, TRAVEL_FAILURES_TO_GIVE_UP,
                                    best_trip_seconds, from_settings, home_walk_bar,
-                                   load_fields,
+                                   load_fields, worth_for,
                                    CONVERT_FIXED_SECONDS,
                                    _measured_rate as measured_rate)
 from hivemind.brain.ledger import Ledger
@@ -74,7 +74,6 @@ from hivemind.brain import lootcapture  # noqa: E402
 from hivemind.brain.tokenbrain import IN_VIEW_S, TokenBrain, worth_a_second_look  # noqa: E402
 from hivemind.brain import tokenbrain                    # noqa: E402
 from hivemind.vision.tracks import Tracker as TokenTracker              # noqa: E402
-from hivemind.brain.progress import Ladder
 from hivemind.brain import goals as goals_plan          # noqa: E402
 from hivemind.brain.report import Reporter
 from hivemind.brain.dashboard import Dashboard          # noqa: E402
@@ -87,7 +86,6 @@ from hivemind.brain import value as value_mod           # noqa: E402
 from hivemind.vision import nectar as nectar_vision     # noqa: E402
 from hivemind.brain import nectarplan                   # noqa: E402
 from hivemind.brain.questclock import QuestClock       # noqa: E402
-from hivemind.brain.progress import load as load_progression
 from hivemind.brain import progression as progression_mod  # noqa: E402
 from hivemind.brain.fieldnotes import (FieldNotes, trip_arrived, pollen_for_verdict,
                                        verdict_for_aim)
@@ -210,6 +208,7 @@ from hivemind.act.errands import (Errand,                              # noqa: E
                                   run_errand,
                                   SHORT_WAIT_SECONDS,
                                   wanted_place)
+from hivemind.act.errands import PLACE_SETTINGS as errands_place_settings  # noqa: E402
 from hivemind.act.quests import read_quests             # noqa: E402
 from hivemind.act.quests import close_side_panel        # noqa: E402
 from hivemind.act.quests import close_chat              # noqa: E402
@@ -1379,6 +1378,20 @@ ANT_CHALLENGE_ANTS = ("ant", "fire_ant", "army_ant", "flying_ant", "giant_ant")
 # 10 or More Ant Passes", 2026-09-27) -- never the tickets or honey the
 # other entrances to it cost.
 ANT_CHALLENGE_PHRASE = "spend 1 ant pass to play the ant challenge"
+
+
+def is_ant_pass_panel(text) -> bool:
+    """The one-Ant-Pass entrance panel, allowing a misread letter or two in
+    its last word. MEASURED 2026-12-13: OCR read "...the Ant Challendge" and
+    the search walked past the entrance twice. What it costs ("spend 1 ant
+    pass") is still read exactly, so the ticket and honey entrances never
+    pass."""
+    import difflib
+    said = " ".join(str(text or "").lower().split())
+    head = "spend 1 ant pass to play the ant "
+    if not said.startswith(head):
+        return False
+    return difflib.SequenceMatcher(None, said[len(head):], "challenge").ratio() >= 0.85
 # AND PLAYED AGAIN while a quest still wants its ants and passes are held
 # (`ant_replay_due`), a try at most this often. MEASURED 2026-10-08: one
 # game took Army Ant Assault from 4/15 to 8/15 with 9 passes held, and the
@@ -1958,6 +1971,17 @@ INVENTORY_TRIED_FILE = ROOT / "var" / "inventory_tried.json"
 # What the bee menu read (act/beemenu): the hive's types and counts, and every
 # try of it, for the same back-off; read at most every BEES_SKIP_SECONDS.
 BEES_FILE = ROOT / "var" / "bees.json"
+# The walking speed measured on the hive row (act/hive.measure_walkspeed):
+# measured again after WALKSPEED_AGAIN_S, trusted at a start for WALKSPEED_KEEP_S.
+WALKSPEED_FILE = ROOT / "var" / "walkspeed.json"
+# How long the night finder's look stands for "night" at the hunt's own check:
+# under the game's 2:35 night, from the look.
+HOP_NIGHT_STANDS_S = 120.0
+# The night finder gives one server this long to show the world: a join there
+# took 20-27 s on every one of about sixty looks (10-11 Dec).
+NIGHT_LOOK_JOIN_S = 60.0
+WALKSPEED_AGAIN_S = 7 * 86400.0
+WALKSPEED_KEEP_S = 30 * 86400.0
 BEES_TRIED_FILE = ROOT / "var" / "beemenu_tried.json"
 BEES_SKIP_SECONDS = 3 * 3600.0
 # A TRY THAT DID NOT READ IT comes back sooner: the inventory's hour. The first
@@ -3322,6 +3346,8 @@ CV_THREADS = 4
 # THE OWNER IS PLAYING A GAME OF THEIR OWN (platform/gameguard, roadmap A14):
 # not started beside it -- running both can exhaust the PC's memory. overnight.sh waits
 # for the game to end before it launches, so this is the race's answer.
+# Also every other stop only the owner can clear (another device, a Roblox
+# setting that breaks the bot): the watchdog sets STOP on it.
 GAME_GUARD_EXIT = 5
 # THE RUN'S STOP FLAG, and the first cause it was set for: the last line of
 # every run log is `RUN END: <category>: <detail>` (telemetry/runend, the
@@ -3475,14 +3501,36 @@ def main() -> int:
     print(f"  walkspeed: move.walkspeed {walkspeed:g} x {speed_bonus:g} = "
           f"{walkspeed * speed_bonus:.1f} -- {speed_why}", flush=True)
     walkspeed *= speed_bonus
+    # ...AND THE SPEED MEASURED ON THE HIVE ROW (act/hive.measure_walkspeed,
+    # written after a claim) is the speed, over the setting and the bee menu:
+    # it is the character's own, gear and gifted bees included.
+    try:
+        _measured = json.loads(WALKSPEED_FILE.read_text())
+        if time.time() - float(_measured.get("at", 0)) < WALKSPEED_KEEP_S:
+            walkspeed = float(_measured["studs_per_s"])
+            print(f"  walkspeed: {walkspeed:.1f} measured on the hive row "
+                  f"({time.strftime('%d %b', time.localtime(float(_measured['at'])))}), "
+                  f"used instead", flush=True)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     # THE GAME'S OWN SETTINGS (ROADMAP gameprefs, platform/gameprefs): a wrong
-    # one is named with its fix before the join. Never stops the start.
+    # one is named with its fix before the join. One that BREAKS the bot
+    # (gameprefs.BREAKS: it would walk the wrong way) stops the start with
+    # that line; the rest are only said.
+    broken = []
     try:
         from hivemind.platform import gameprefs
         for line in gameprefs.start_lines(settings.bool("guard.fix_game_settings")):
             print(f"  game settings: {line}", flush=True)
+            if line.startswith(gameprefs.BREAKS):
+                broken.append(line[len(gameprefs.BREAKS):])
     except Exception as exc:
         print(f"  game settings: not checked ({exc!r})", flush=True)
+    if broken:
+        print("  not starting: fix the Roblox setting above, then press Start again",
+              flush=True)
+        STOP.cause("game settings", broken[0])
+        return GAME_GUARD_EXIT
     templates = ss.load_templates(ROOT / "data/templates/digits")
 
     print("\n  === bootstrap ===", flush=True)
@@ -3562,6 +3610,15 @@ def main() -> int:
 
     if hasattr(signal, "SIGUSR1"):       # Windows has none (RL6: Watchdog.stop(keep_game=))
         signal.signal(signal.SIGUSR1, ask_keep)
+    # SIGUSR2: every thread's stack into var/night/stop-stack.txt, sent by the
+    # window's Stop just before it kills a run that did not stop (gui/launcher).
+    if hasattr(signal, "SIGUSR2"):
+        try:
+            import faulthandler
+            _stack_file = open(ROOT / "var" / "night" / "stop-stack.txt", "w")
+            faulthandler.register(signal.SIGUSR2, file=_stack_file, all_threads=True)
+        except Exception:
+            pass
 
     # WINDOWS (RL6, hivemind/watchdog): the stop is Ctrl+Break to this
     # process's group, and keep-the-game is var/night/KEEP written beside it
@@ -3605,18 +3662,31 @@ def main() -> int:
     # (server.link, a secret in secrets.env), a drawer row by its name, or
     # "follow me" -- each falling back to their own private server, said why.
     # The link and any JobId go into Sober's argv only; digests are said.
-    row_name = ""
+    row_name, public_join, link_failed = "", False, False
     try:
         if server is None:
             chosen = lastserver.target(settings.get("server.join"),
                                        settings.get("server.link") or "",
                                        settings.get("server.name") or "")
             server, row_name = chosen.server, chosen.name
+            public_join, link_failed = chosen.public, chosen.link_failed
             if chosen.said != "joining your own private server":
                 print(f"  server.join: {chosen.said}", flush=True)
     except Exception as exc:
         print(f"  server.join: could not read it ({type(exc).__name__}) — your own "
               f"private server", flush=True)
+    # WINDOWS HAS NO DRAWER BEHIND A FAILED SHARE LINK (lastserver
+    # LINK_DID_NOT_JOIN): the next start would be a public server, so it stops
+    # (exit 5 sets the watchdog's STOP). The failure is forgotten, so the next
+    # Start tries the link they then have, the same one included. A kept game
+    # is attached to, not joined, so it is left alone.
+    if link_failed and current_platform.WINDOWS and not kept:
+        # "FAILED:" is the line the window shows (gui/launcher.last_failure)
+        print(f"  FAILED: {lastserver.LINK_DID_NOT_JOIN} (paste it in Settings > "
+              f"Server > Share link to join, then press Start)", flush=True)
+        lastserver.RECORD.unlink(missing_ok=True)
+        STOP.cause("share link", lastserver.LINK_DID_NOT_JOIN)
+        return GAME_GUARD_EXIT
     # NO BEE SWARM TILE ON THE HOME PAGE: THE LINK INSTEAD (JOIN_LINK_FALLBACK_S).
     # MEASURED 2026-10-20: when Bee Swarm is not on the app's home page (it
     # had dropped off it), two joins in a row ended
@@ -3724,10 +3794,44 @@ def main() -> int:
     if stop.is_set():
         print("  stop was asked for before the join — not starting", flush=True)
         return 0
+    # AFTER THE DISCONNECT'S ANSWERS ABOVE, as every join is: the finder joins
+    # servers, and it sat before them for a day (2026-12-11), so a hop would
+    # have joined past "another device" and the no-internet hold.
+    # THE NIGHT FINDER (brain/hop.find_night): on a hop, listed servers are
+    # joined one after another until one is at night, and THAT open game is
+    # the one this run plays in -- no second join, the night is short.
+    night_ready = None
+    # Until when the night finder's own look stands for "it is night"
+    # (`night_now`): a night is 2:35, and from the hive pad no sky shows.
+    hop_night = {"until": 0.0}
+    if public_hop and hop_mod.PICK_LIVE and not stop.is_set():
+        try:
+            from hivemind.vision import night as _night
+
+            def _night_at(ready) -> bool:
+                time.sleep(1.5)                       # the world's first frames are loading
+                return bool(_night.is_night(ready.capture.capture()))
+            night_ready, _found, hop_state = hop_mod.find_night(
+                hop_mod.load(HOP_FILE),
+                join=lambda srv: bootstrap.start(private=False, server=srv, keep_from=None,
+                                                 link_only_s=NIGHT_LOOK_JOIN_S),
+                night_at=_night_at, say=lambda t: print(f"  {t}", flush=True),
+                stopped=stop.is_set)
+            hop_mod.save(HOP_FILE, hop_state)
+            if night_ready is not None:
+                server = hop_pick = _found
+                hop_night["until"] = time.time() + HOP_NIGHT_STANDS_S
+        except Exception as exc:
+            print(f"  night finder: raised ({exc}) — the usual hop", flush=True)
+            night_ready = None
     try:
-        ready = bootstrap.start(private=not public_hop, server=server,
-                                keep_from=None if public_hop else KEPT_SESSION_FILE,
-                                row_name=row_name)
+        if night_ready is None and stop.is_set():
+            # a Stop during the night finder (live 2026-12-11: it went on to a fresh join)
+            print("  stop was asked for during the night finder — not starting", flush=True)
+            return 0
+        ready = night_ready or bootstrap.start(
+            private=not (public_hop or public_join), server=server,
+            keep_from=None if public_hop else KEPT_SESSION_FILE, row_name=row_name)
     except Exception as exc:
         print(f"  FAILED: {type(exc).__name__}: {exc}", flush=True)
         stop.cause("start failed", f"{type(exc).__name__}: {exc}")
@@ -3903,13 +4007,17 @@ def main() -> int:
     # Roblox button, the Honey label and hotbar slot 1's outline really are
     # against where the 1920x1080 rule puts them. Look-only until
     # screen.ANCHORS_LIVE: it says what every HUD box would move by.
+    # ...AND THE SCREEN CHECK'S ONE LINE (screen.report), its frame kept as
+    # var/screen-check.png, which the debug bundle sends.
     try:
-        found = screen_mod.measure(cap.capture())
-        print("  HUD anchors " + ("measured" if screen_mod.ANCHORS_LIVE else "would move boxes by")
-              + ": " + ", ".join(f"{n} {'not seen' if d is None else d}" for n, d in
-                                 zip(("top left", "top", "bottom"), found.values())), flush=True)
+        first = cap.capture()
+        found = screen_mod.measure(first)
+        print("  screen check (" + ("anchors live" if screen_mod.ANCHORS_LIVE else
+                                    "look-only, no box moves")
+              + "): " + screen_mod.report(first, found)[1], flush=True)
+        cv2.imwrite(str(ROOT / "var" / "screen-check.png"), first[:, :, :3])
     except Exception as exc:
-        print(f"  HUD anchors: not measured ({exc})", flush=True)
+        print(f"  screen check: not done ({exc})", flush=True)
 
     # Serve every event to the GUI as well as the terminal. Without this the
     # GUI could only ever replay the bundled demo -- the panels, the reasoning
@@ -5211,8 +5319,11 @@ def main() -> int:
                 "Haste" if haste.factor > 1.0 else "") if w)
             narrate(Log(message=(f"waiting out {what} "
                                  f"({'about %.0fs' % left if left is not None else 'time unknown'}) "
-                                 + ("before the walk home — its glide lands short under a "
-                                    "speed buff (0 of 3 tonight, against 7 of 7 without)"
+                                 # MEASURED 2026-12-12 over runs 1200-1301 (was a
+                                 # fixed "0 of 3 tonight", said of every field)
+                                 + ("before the walk home — a timed walk lands more often "
+                                    "with the bar clear (361 of 370, against 168 of 179 "
+                                    "under a buff)"
                                     if home else
                                     f"before {name} — its glide lands short of Bamboo under "
                                     f"a speed buff (BUFF_WAIT_FLIGHTS)"
@@ -5619,6 +5730,7 @@ def main() -> int:
         # perf.vlm and perf.vlm_model, as world/settings says the runner
         # reads them (brain/vlm.from_settings); the defaults are unchanged.
         model = core_vlm_from_settings(settings)
+        model.cancelled = stop.is_set       # no question outlives a Stop (brain/vlm.ask)
 
         # THE COMPASS AND THE MAP PIN. Every panel read, every reward-feed
         # fix and every pollen reading below is also an observation for this,
@@ -5705,9 +5817,13 @@ def main() -> int:
             # prompt_text reads the banner's box: 'claim hive' off
             # var/claim/walk_02.png (Sober). Only a claim or make-honey
             # reading counts (act/hive._state_of): OCR noise is no landmark.
+            # AND ON LINUX WITH THE MODEL OFF, which is what a new install is
+            # (data/presets/safe-first-run.yaml: perf.vlm false). MEASURED live
+            # 2026-12-10, a new user's profile on the owner's account: six joins,
+            # six "no hive claimed", the free pad's 'Claim Hive' on screen at
+            # step 2 each time (a picture a second), while the owner's
+            # profile (model on) claimed at step 2 on every join that day.
             def pad_by_ocr():
-                if not current_platform.WINDOWS:
-                    return None              # Linux: as before
                 try:
                     said = " ".join(str(shoplook_mod.prompt_text(frame) or "").split())
                 except Exception:
@@ -5734,6 +5850,17 @@ def main() -> int:
                 pad = pad_by_template()
                 if pad is not None:
                     return pad
+                # A MACHINE'S PANEL THE BOX FINDER MISSED, read where the panel
+                # always is (act/shoplook.panel_text_in_place: the Strawberry
+                # Dispenser's red banner on its red building, 64 visits with
+                # no timer read).
+                try:
+                    said = shoplook_mod.panel_text_in_place(frame)
+                except Exception:
+                    said = ""
+                if said:
+                    bearings.saw_panel(said.lower())
+                    return said
                 # A GIVER'S PROMPT THE BOX FINDER MISSED, read by its words.
                 # MEASURED 2026-10-09: on Spirit Bear's pad, "Talk to
                 # Spirit Bear" against the blue behind it -- banner.find None,
@@ -5754,23 +5881,61 @@ def main() -> int:
                 if said.lower().startswith("talk to "):
                     bearings.saw_panel(said.lower())
                     return said
-                if current_platform.WINDOWS and hive_state_of(said) is not SlotState.UNKNOWN:
+                if (hive_state_of(said) is not SlotState.UNKNOWN
+                        and (current_platform.WINDOWS or not model.available())):
                     bearings.saw_panel(said)        # a pad's prompt the box finder missed
                     return said
                 bearings.saw_panel("")
                 return ""
-            if not model.available():
-                return by_template()
             crop = (panel.crop(frame) if panel is not None else
                     frame[cannon_box.y:cannon_box.y + cannon_box.h,
                           cannon_box.x:cannon_box.x + cannon_box.w])
+            if not model.available():
+                # THE PANEL'S OWN WORDS BY TESSERACT, the model off (a new
+                # install): act/shoplook.panel_text, 494 of 600 saved panels
+                # read as the model read them, one timer wrong. Without it a
+                # machine's panel ("Use the Wealth Clock (57:22)") read as
+                # nothing and no errand could be told from another.
+                said = by_template()
+                if said:
+                    return said
+                try:
+                    said = shoplook_mod.panel_text(crop)
+                except Exception:
+                    said = ""
+                if said:
+                    bearings.saw_panel(said.lower())
+                return said or None
+            # A HIVE PAD'S OWN PROMPT IS READ WITHOUT THE MODEL, model or not:
+            # the template, then Tesseract ('claim hive', 'make honey'; a few
+            # ms). MEASURED live 2026-12-10, a hop into a night server: the
+            # model's reads took the claim from the join at 16:13:30 to
+            # 16:16:57, and the night it had come for was over.
+            quick = pad_by_template() or pad_by_ocr()
+            if quick:
+                return quick
             ok, buf = cv2.imencode(".png", crop[:, :, :3])
             if not ok:
                 return None
             answer = model.ask(buf.tobytes(), TRANSCRIBE, essential=essential)
             text = getattr(answer, "text", answer)
-            if not isinstance(text, str):
-                return by_template()
+            if not isinstance(text, str) or not text.strip():
+                # THE MODEL GAVE NOTHING FOR A PANEL THAT IS THERE: read its
+                # words by Tesseract, as with the model off. MEASURED
+                # 2026-12-11/12 (run 1302): with another program's model
+                # filling the server ours timed out (45 s), and the Treat
+                # Dispenser, the Wealth Clock and the White Field Booster each
+                # read "the prompt was showing" and, 46-47 s later, "arrived,
+                # no panel".
+                said = by_template()
+                if not said:
+                    try:
+                        said = shoplook_mod.panel_text(crop)
+                    except Exception:
+                        said = ""
+                    if said:
+                        bearings.saw_panel(said.lower())
+                return said or (text if isinstance(text, str) else None)
             _learn_prompt(text)
             bearings.saw_panel(text)
             return text
@@ -5801,6 +5966,52 @@ def main() -> int:
                     evidence="read off a live frame by the vision model",
                     confidence="measured"):
                 print(f"    LEARNED a new prompt: {clean!r}", flush=True)
+
+        def measure_row_speed() -> None:
+            """The walking speed off the hive row, once a week, on the first
+            free pad before it is claimed (act/hive.measure_walkspeed: 18 s
+            of `a` and `d`; sweep_and_claim `before_claim`). Kept in
+            WALKSPEED_FILE; used at once when it is over 4% from what the
+            settings gave."""
+            nonlocal walkspeed
+            try:
+                last = float(json.loads(WALKSPEED_FILE.read_text()).get("at", 0))
+            except (OSError, ValueError, TypeError, AttributeError):
+                last = 0.0
+            if time.time() - last < WALKSPEED_AGAIN_S or stop.is_set():
+                return
+            try:
+                if movespeed_factor() > 1.02:
+                    print("    walking speed: not measured now — a speed buff is showing",
+                          flush=True)
+                    return
+            except Exception:
+                pass
+            got, why = hive_mod.measure_walkspeed(
+                inp, cap.capture, lambda frame: banner.find(frame) is not None)
+            if got is None:
+                print(f"    walking speed: not measured on the hive row — {why}", flush=True)
+                return
+            try:
+                from hivemind.files import atomic_write
+                atomic_write(WALKSPEED_FILE, json.dumps(
+                    {"studs_per_s": round(got, 2), "at": time.time(), "why": why}))
+            except Exception as exc:
+                print(f"    walking speed: could not save it ({exc})", flush=True)
+            if abs(got - walkspeed) > 0.04 * walkspeed:
+                print(f"    walking speed: measured {got:.1f} studs/s on the hive row ({why}); "
+                      f"the settings gave {walkspeed:.1f} — walking by the measured one", flush=True)
+                walkspeed = got
+                runner.walkspeed = max(1.0, float(got))
+            else:
+                print(f"    walking speed: measured {got:.1f} studs/s on the hive row ({why}), "
+                      f"as the settings say ({walkspeed:.1f})", flush=True)
+
+        def measure_row_speed_safely() -> None:
+            try:
+                measure_row_speed()
+            except Exception as exc:
+                print(f"    walking speed: the measuring raised ({exc})", flush=True)
 
         def claim():
             # NO BEARING HINT HERE, AND THAT IS DELIBERATE. `hive_bearing`
@@ -5867,6 +6078,9 @@ def main() -> int:
                     # the row counts pads by the panel's box coming and going
                     # (2.2 ms a frame); the model reads only at a pad
                     panel_seen=lambda frame: banner.find(frame) is not None,
+                    # the walking speed, off the row, while its pads still
+                    # offer themselves (act/hive.measure_walkspeed)
+                    before_claim=measure_row_speed_safely,
                     on_note=lambda t: print(f"    {t}", flush=True))
                 hive_mod.record_claim(CLAIM_HISTORY_FILE, getattr(result, "ok", False),
                                       start if live else 0, time.time())
@@ -8690,8 +8904,15 @@ def main() -> int:
             use_cannon = bool(settings.bool("move.use_cannon"))
         except Exception:
             use_cannon = True
+        # NO FLIGHT WITHOUT A PARACHUTE OR GLIDER (move.has_glider): a flight
+        # opens one to land in the field, and nothing reads whether one is owned
+        no_glider = use_cannon and not settings.bool("move.has_glider")
+        use_cannon = use_cannon and not no_glider
         narrate(Log(message=("far fields by cannon (Natro's flights); move.use_cannon "
                              "turns it off" if use_cannon else
+                             "walking to every field: cannon flights need a Parachute "
+                             "or Glider. Tick 'I own a Parachute or Glider' in "
+                             "Settings once you own one" if no_glider else
                              "walking to every field; move.use_cannon is off"),
                     source="journey"))
 
@@ -8904,7 +9125,9 @@ def main() -> int:
                 import yaml
                 guide = yaml.safe_load((ROOT / "data" / "knowledge" / "blue_hive_plan.yaml")
                                        .read_text(encoding="utf-8")) or {}
-                want = [b for b, _why in hiveplan.jelly_targets(bees_read, guide)][:3]
+                # the guide is the blue one: no targets for a red or white hive
+                want = ([] if progression_mod.hive_colour(settings) in ("red", "white") else
+                        [b for b, _why in hiveplan.jelly_targets(bees_read, guide)][:3])
                 if want:
                     parts.append("Royal Jelly targets: " + ", ".join(want))
                 stuff = {i for r in blenderplan.RECIPES.values()
@@ -9164,7 +9387,8 @@ def main() -> int:
         # then does not walk to a field whose mob the bees killed ten minutes
         # ago. MEASURED over the cached feed (DESIGN 8do): 745 of the 751
         # kills of 2026-09-21..26 were of the six kinds, all while gathering.
-        bugrun_book = bugrun.load(BUGRUN_MOBS)
+        bugrun_book = bugrun.with_respawn_bonus(
+            bugrun.load(BUGRUN_MOBS), settings.get("combat.mob_respawn_bonus", 0))
         bugrun_log = bugrun.KillLog(BUGRUN_FILE)
         bugrun_feed = bugrun.FeedKills(bugrun_book)
         # WHAT EACH KILL DROPPED, MEASURED (act/bugrun.FeedDrops): the feed's
@@ -9521,15 +9745,13 @@ def main() -> int:
         # asked for rather than hardcoded. A blue hive goal is a
         # strategy, not a decoration: a blue bee gets +50% from a blue flower,
         # so a committed hive should camp blue-leaning fields.
-        ladder = Ladder(load_progression(ROOT / "data/knowledge/progression.yaml"),
-                        load_fields(ROOT / "data/knowledge/world.yaml"))
-        colour = None
-        for goal in (ladder.wanted or {}).values():
-            for word in ("blue", "red", "white"):
-                if str(goal.get("what", "")).lower().startswith(f"a {word}") \
-                        or f"{word} hive" in str(goal.get("quote", "")).lower():
-                    colour = word
-                    break
+        # THE PLAYER'S OWN HIVE COLOUR (progression.hive), not the shipped
+        # progression file's: that one says blue on every install. Not sure,
+        # mixed or white: no colour preference at all.
+        colour = progression_mod.hive_colour(settings)
+        colour = colour if worth_for(colour) else None
+        print("  field colour preference: " + (f"a {colour} hive" if colour else
+              "none (set your hive colour in Settings to prefer its fields)"), flush=True)
         # The settings decide whether the planner chooses or a fixed field is
         # used. Read in the library (brain.decide.from_settings) rather than
         # here, so the control is wired into the system and not just into this
@@ -9590,7 +9812,10 @@ def main() -> int:
         planner.explore = EXPLORE_FIELD       # P3: logged exploration (decide.Planner.decide)
         # The bee gates held against the bee menu's count too, not only the
         # fields gathered (decide.bees_at_least; a new account's gap F1)
-        planner.bees_read = lambda: beemenu_mod.count_for_gates(BEES_FILE)
+        # and against the player's own answer (hive.bees), whichever is more
+        planner.bees_read = lambda: max(int(beemenu_mod.count_for_gates(BEES_FILE) or 0),
+                                        settings.int("hive.bees"))
+        planner.colour_table = worth_for(colour)
         # Whole trips as a rate source, ahead of the diluted floor
         # (brain/decide._rate_source).
         planner.ledger = ledger
@@ -10611,7 +10836,7 @@ def main() -> int:
         # The hive colour picks each kind's `priority_by_hive` row (a blue
         # hive: Token Link, Baby Love, Focus first; honey last).
         token_kinds = tokens_mod.load_kinds(ROOT / "data/knowledge/tokens.yaml",
-                                            hive=str(settings.get("progression.hive") or ""))
+                                            hive=progression_mod.hive_from(settings))
         # THE PLAYER'S OWN TOKEN TABLE (Settings > Token priority, ROADMAP
         # T2): this hive's weights and Off switches beat the built-in ones in
         # the token brain below. No rows (the default): nothing changes.
@@ -10739,7 +10964,7 @@ def main() -> int:
                                  own_of=token_kinds.own_weight,
                                  off_of=token_kinds.is_off,
                                  in_view_s=IN_VIEW_S,
-                                 hive=str(settings.get("progression.hive") or ""))
+                                 hive=progression_mod.hive_from(settings))
 
         class TrustedTracks:
             """The token memory as the chase feeds it: the same confidence
@@ -13170,6 +13395,12 @@ def main() -> int:
             result = runner.run(route)
             for line in getattr(result, "checks", None) or ():
                 narrate(Log(message=f"{route}: {line}", source="errands"))
+            # WHICH LEG WAS WEDGED, kept for the misses (ROADMAP: the honey
+            # dispenser's sideways leg pins on the step at the last hive; 27 of
+            # 70 walks landed, and the errand log never said which leg stuck).
+            for line in getattr(result, "notes", None) or ():
+                if "pushed against something" in str(line):
+                    narrate(Log(message=f"{route}: {line}", source="errands"))
             ok = bool(getattr(result, "ok", False))
             if not ok:
                 narrate(Log(message=(
@@ -13262,10 +13493,20 @@ def main() -> int:
             # and in PLACE_ROUTES order alone one place that keeps missing
             # spends them every session while a place never looked at waits
             # behind it. So every place gets a look before any gets a second.
+            # A PLACE WITH NO SWITCH OF ITS OWN (the sticker stack) IS A LOOK,
+            # and goes with economy.shop_look, as the surveys do. MEASURED live
+            # 2026-12-10, a new install's settings: after its first convert it
+            # walked to the sticker stack "to read its panel", met a Ladybug,
+            # read nothing and did not get back -- two and a half minutes.
+            try:
+                looks = bool(settings.bool("economy.shop_look"))
+            except Exception:
+                looks = True
             todo = [n for n in PLACE_ROUTES
                     if n in unread and n not in routes_looked
                     and n not in place_elsewhere
                     and wanted_place(settings, n)
+                    and (looks or n in errands_place_settings)
                     and not _giver_resting(n) and not _resources_gated_said(n)
                     and not _giver_route_rests(n, PLACE_ROUTES[n][0])]
             if only is not None:
@@ -14283,6 +14524,12 @@ def main() -> int:
             pad's view, where no sky shows -- a look up at it, and the floor in
             front of the hive when that look says nothing (vision/night).
             The look is LOOK-ONLY (night_mod.NIGHT_SKY_LIVE): said once a run."""
+            # THE NIGHT FINDER SAW IT (brain/hop.find_night, at spawn, seconds
+            # ago). MEASURED live 2026-12-11: 26 s after it stayed in a night
+            # server the pad's view read "not night" here, and the live picture
+            # 55 s later still showed a night sky.
+            if time.time() < hop_night["until"]:
+                return True
             if night_mod.sky(frame) is None:
                 def say(line: str) -> None:
                     if night_box["said"] != line:
@@ -15503,13 +15750,12 @@ def main() -> int:
             # only on its own words. MEASURED 2026-10-09: the walk ended
             # at the ant hill's foot and read '' (var/places/ant_challenge-
             # 025557.jpg), one look and no search, with Army Ants at 14/15.
-            if " ".join(str(text or "").lower().split()) != ANT_CHALLENGE_PHRASE:
+            if not is_ant_pass_panel(text):
                 try:
                     found = hunt_for_prompt(
                         "Ant Challenge",
                         accept=lambda words: (
-                            "" if " ".join(str(words or "").lower().split())
-                            == ANT_CHALLENGE_PHRASE else f"it reads {words!r}"))
+                            "" if is_ant_pass_panel(words) else f"it reads {words!r}"))
                     narrate(Log(message=f"the Ant Challenge's entrance: {found}",
                                 source="errands"))
                     time.sleep(ANT_CHALLENGE_SETTLE_S)
@@ -15535,7 +15781,7 @@ def main() -> int:
             except Exception:
                 play = False
             said = " ".join(str(text or "").lower().split())
-            if play and said == ANT_CHALLENGE_PHRASE:
+            if play and is_ant_pass_panel(said):
                 try:
                     play_ant_challenge(where)
                 finally:
@@ -17731,6 +17977,8 @@ def main() -> int:
         def bugrun_grounded() -> str:
             """Why the red cannon is not flown now, or "" when it is: the same
             back-off `natro_route` gives a trip after a miss."""
+            if no_glider:
+                return "'I own a Parachute or Glider' is not ticked"
             if not use_cannon:
                 return "move.use_cannon is off"
             record = _load_cannon_record()
@@ -19681,6 +19929,20 @@ def main() -> int:
             # THE GAME'S OWN WORD THAT THIS IS NO FIELD (brain/farm OFF_FIELD_STALL_S)
             if sprinkler["no_field"]:
                 cycle.off_field = "the game refused the sprinkler, 'You must be standing in a field'"
+                # AND SO THE FLIGHT IN CAME DOWN OFF IT: booked "unknown", never
+                # "landed" (brain/skills `settle_trip`'s `landing_outcome`, as
+                # the Pumpkin check books). MEASURED 2026-12-14: 13 of 13 Bamboo
+                # flights in runs 1271-1311 had this refusal at the start, while
+                # the skill book read the flight "landed 10/10" (the feed names
+                # Bamboo once the pattern walks on). The flower-bed look cannot
+                # tell here: the landing is grass, 120 of 245 frames >= the edge.
+                last = trip_runs[-1] if trip_runs else None
+                if (last and not last.get("landing_outcome")
+                        and skills_mod.route_kind(last["route"], skill_fields)[0] == "flight"):
+                    last["landing_outcome"] = "unknown"
+                    narrate(Log(message=(
+                        f"{last['route']}: the game refused the sprinkler where it came "
+                        f"down — booked unknown, not landed"), source="journey"))
             # AND A CONSUMABLE, when one pays (`use_a_field_consumable`)
             try:
                 use_a_field_consumable(cycle)
@@ -20995,12 +21257,26 @@ def main() -> int:
             respawn_to_pad("macro mode's return", source="gather")
             return home_is_the_convert_steps()       # not on the pad: the convert step walks
 
+        def claim_then_hunt():
+            """A hop's claim: the Vicious Bee hunt straight after it, before
+            any trip (the night finder left us in a night server)."""
+            result = claim()
+            if getattr(result, "ok", False) and not stop.is_set():
+                try:
+                    if vicious_due() and hunt_the_vicious(0) and not stop.is_set():
+                        respawn_home()
+                except Exception as exc:
+                    narrate(Log(message=f"Vicious Bee: the hunt after the claim raised ({exc})",
+                                level=Level.WARN, source="errands"))
+            return result
+
         loop = FarmLoop(runner, hud, stop=stop, emit=narrate,
                         plan=None if args.no_brain else plan,
                         gate=controls.check,
                         supervisor=supervisor, incidents=incidents,
                         pattern=args.pattern,
-                        claim=(claim_kept if getattr(ready, "attached", False) else claim),
+                        claim=(claim_kept if getattr(ready, "attached", False)
+                               else claim_then_hunt if public_hop else claim),
                         clicker=clicker,
                         go_home=macro_return,
                         confirm_hive=at_my_hive,
@@ -21125,6 +21401,7 @@ def main() -> int:
         # MEASURED -- from the drop line towards the step-aside line.
         UNLOAD_COOLDOWN = 30.0
         last_unload = {"at": None}
+        not_ours: set = set()      # model servers our unload did not end
         # STEPPING ASIDE needs two readings in a row, 20 s apart. It costs a
         # rejoin, and a rejoin resets the Wealth Clock, so one noisy reading
         # must not be enough; two is still well inside the time a machine
@@ -21161,11 +21438,49 @@ def main() -> int:
             step_aside_if_short(now)
             # AND THE MODEL'S OWN SIZE: its server's prompt cache grows to 8 GB
             # unasked, and a reload costs ~1.8 s (memory.MODEL_RSS_CAP_GB).
+            # ...WHEN THE SERVER IS OURS. MEASURED 2026-12-11 (run 1299): the
+            # only model loaded was another program's, 12-17 GB, and this
+            # "recycled" it 94 times in a session, once every 40 s -- our
+            # unload cannot touch it. A server still that big ten seconds
+            # after our unload is not ours, and is not measured again.
+            server = None
             try:
-                model_gb = memory.model_rss_gb()
+                find = getattr(memory, "model_server", None)
+                if find is not None:
+                    server = find(skip=not_ours)
+                    asked = last_unload.get("pid")
+                    if (server is not None and server[0] == asked
+                            and server[1] >= memory.MODEL_RSS_CAP_GB
+                            and time.monotonic() - last_unload["at"] >= 10.0):
+                        not_ours.add(asked)
+                        narrate(Log(
+                            message=(f"the {server[1]:.1f} GB model server is "
+                                     f"another program's (it outlived our "
+                                     f"unload) — left alone from here on"),
+                            level=Level.INFO, source="memory"))
+                        server = find(skip=not_ours)
+                    model_gb = server[1] if server else None
+                else:
+                    model_gb = memory.model_rss_gb()
             except Exception:
                 model_gb = None
             too_big = model_gb is not None and model_gb >= memory.MODEL_RSS_CAP_GB
+            # NOT OURS TO RECYCLE WITH THE MODEL OFF (a new install: perf.vlm
+            # false). MEASURED 2026-12-10, a new user's profile: "recycled it"
+            # every 40 s, 8 times in 5 minutes, the server still 15.9 GB --
+            # somebody else's model in it, which our unload does not touch.
+            if too_big and not getattr(core_vlm_from_settings(settings), "enabled", True):
+                too_big = False
+            # NOR WHEN OLLAMA SAYS OURS IS NOT LOADED. MEASURED 2026-12-13 (run
+            # 1309): only another model on this PC was loaded, its runner restarting with a
+            # new pid every few minutes, so the pid rule above caught each one
+            # only after "recycling" it -- 10 times in 35 minutes, none ours.
+            if too_big:
+                try:
+                    if core_vlm_from_settings(settings).resident_bytes() == 0:
+                        too_big = False
+                except Exception:
+                    pass
             if free_gb >= FREE_FLOOR_GB and (not too_big or vision_burst["n"] > 0):
                 return
             now = time.monotonic()
@@ -21173,6 +21488,7 @@ def main() -> int:
                     and now - last_unload["at"] < UNLOAD_COOLDOWN):
                 return
             last_unload["at"] = now
+            last_unload["pid"] = server[0] if (too_big and server) else None
             try:
                 core_vlm_from_settings(settings).unload()
             except Exception:
@@ -21803,7 +22119,13 @@ def main() -> int:
             balloon.update(resume_box["balloon"])
         if "ant" in resume_box:
             ant_played["at"] = time.monotonic() - (time.time() - resume_box["ant"]["at"])
-        read_the_quests("the run is starting", skip_recent=True)
+        # NOT ON A HOP: the quest menu took 3 minutes and the badge menu 2 at
+        # the 15:19 start of 2026-12-10, and a night is 2:35.
+        if public_hop:
+            print("  server hop: the quest and badge menus are not read at this start — "
+                  "the night is short", flush=True)
+        else:
+            read_the_quests("the run is starting", skip_recent=True)
 
         # THE BADGE MENU, looked at once a session and only with `badges.look`
         # on (act/badges): nothing of it has been seen here, so it is opened,
@@ -21811,7 +22133,8 @@ def main() -> int:
         # claimed until those pictures have been read.
         try:
             _badge_look = badges_mod.look(
-                inp, cap.capture, read_screen, settings=settings,
+                inp, cap.capture, read_screen,
+                settings=SimpleNamespace(bool=lambda key: False) if public_hop else settings,
                 on_note=lambda t: print(f"    {t}", flush=True))
             if _badge_look.ok or _badge_look.kept:
                 narrate(Log(message=(f"badges: {_badge_look.describe()}; the page is "
@@ -22026,7 +22349,10 @@ def main() -> int:
                 return skip(why)
             if not model.available():
                 return skip(f"the vision model is not available ({model.reason})")
-            if not bag_is_empty_enough(hud.pollen()).ok:
+            # NOT ON A HOP: the bag comes along from the last server, and the
+            # hunt cannot wait for a trip (live 2026-12-11: a night server found,
+            # the hive claimed in 56 s, "Vicious Bee: not now — the bag is not empty").
+            if not public_hop and not bag_is_empty_enough(hud.pollen()).ok:
                 return skip("the bag is not empty")
             if not panel_says_hive():
                 return skip("not on our own hive's pad")
@@ -22541,6 +22867,12 @@ def main() -> int:
                     return skip("economy.use_items is off")
             except Exception:
                 pass
+            # THE ROLL FOLLOWS THE BLUE GUIDE (blue_hive_plan.yaml): its
+            # targets and "never run" bees are wrong for another colour
+            not_blue = progression_mod.hive_colour(settings)
+            if not_blue in ("red", "white"):
+                return skip(f"the Royal Jelly guide is for a blue hive, and your hive "
+                            f"colour is set to {not_blue}")
             # THE GIFTED BASIC GRINDER HAS THE JELLY while it is on and not
             # done (ROADMAP H16): its rolls are counted against its budget
             if grind_claims(settings.int(grinder_mod.SLOT)):
@@ -25442,6 +25774,18 @@ def main() -> int:
             time, a frame and a prompt read after each, stopping on a read
             holding any of `stop_on`; the camera squared again at the end.
             Nothing is pressed. True when it walked (the caller respawns home)."""
+            # A SURVEY IS A SHOP LOOK, and goes with its switch. MEASURED live
+            # 2026-12-10, a new install's settings (every optional errand
+            # off, economy.shop_look false): after its first convert it walked
+            # four surveys in five minutes (the Sticker Stack, the Pro Shop,
+            # the stack from Pine Tree, the Guild's shop), met a mob and
+            # respawned home four times, before its second trip.
+            try:
+                if not bool(settings.bool("economy.shop_look")):
+                    state["tried"] = True
+                    return False
+            except Exception:
+                pass
             state["tried"] = True
             source = next((e for e in router.edges if e.name == via), None)
             steps = [dict(x) for x in (getattr(source, "steps", None) or [])][:int(upto) + 1]
@@ -26135,6 +26479,21 @@ def main() -> int:
     if missed and not stop.is_set():
         misses = hive_mod.misses_in_a_row(hive_mod.load_claim_history(CLAIM_HISTORY_FILE),
                                           time.time(), startfails.STALE_S)
+        # ...AND A CLAIM THAT KEEPS MISSING IS NOT REJOINED FOR EVER (act/hive
+        # CLAIM_STOP_MISSES): a public or shared server may have no free pad.
+        # THEIR OWN PRIVATE SERVER (the drawer's first Join) keeps the backoff
+        # below, as before. Windows has no drawer, so every join there is by
+        # link or public.
+        own_server = not (public_join or public_hop or server is not None or row_name
+                          or current_platform.WINDOWS)
+        if hive_mod.claim_stops(misses, own_server):
+            # the streak ends here, so "start again" gets its full tries
+            CLAIM_HISTORY_FILE.unlink(missing_ok=True)
+            print(f"  FAILED: {hive_mod.NO_FREE_HIVE} (the claim missed {misses} "
+                  f"joins in a row)", flush=True)
+            startfails.tell(f"The bot stopped: {hive_mod.NO_FREE_HIVE}.")
+            STOP.cause("no free hive", hive_mod.NO_FREE_HIVE)
+            return GAME_GUARD_EXIT
         wait = startfails.backoff_s(misses)
         player = "another player's trade prompt" in report.stopped_because
         if misses == startfails.ALERT_AT:

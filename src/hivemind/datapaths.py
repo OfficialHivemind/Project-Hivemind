@@ -77,13 +77,39 @@ def runtime_dir() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
 
 
+def local_appdata(environ=os.environ) -> Path:
+    """%LOCALAPPDATA% on Windows, without ever needing a home folder: the old
+    `environ.get("LOCALAPPDATA", Path.home())` worked Path.home() out on every
+    call, and that raises with no USERPROFILE (a child started with a bare
+    env); through session_logs_dir, at import, it stopped the bot importing.
+    expanduser never raises."""
+    local = environ.get("LOCALAPPDATA")
+    return Path(local) if local else Path(os.path.expanduser("~")) / "AppData" / "Local"
+
+
+def pass_utf8_mode_on(environ=os.environ, utf8_mode=None) -> bool:
+    """A CHILD DOES NOT INHERIT `-X utf8`. The installed window starts with it
+    (installer/hivemind.iss), so it reads and prints UTF-8, but a Python it
+    starts without UTF8_ENV is back on cp1252. MEASURED 2026-12-10, Windows 11:
+    under `python -X utf8`, telegram_alerts.settings_text's child printed a
+    middle dot as byte 0xb7, the parent could not decode it and the reply was
+    lost. Naming the mode in the environment makes every child inherit it.
+    Called once from hivemind/__init__ on Windows. True when it set it."""
+    import sys
+    on = sys.flags.utf8_mode if utf8_mode is None else utf8_mode
+    if not on or environ.get("PYTHONUTF8"):
+        return False
+    environ["PYTHONUTF8"] = "1"
+    return True
+
+
 def session_logs_dir() -> Path:
     """Where the client keeps one log per session (platform/lastserver).
     Windows: %LOCALAPPDATA%/Roblox/logs, MEASURED 2026-10-26 on Windows 11
     (docs/pending/windows-platform-check.md): it exists and holds one Player
     log per session, beside crash-handler and installer logs (NOT_SESSION_LOGS)."""
     if WINDOWS:
-        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Roblox" / "logs"
+        return local_appdata() / "Roblox" / "logs"     # asked for AT IMPORT (platform/lastserver)
     return Path.home() / ".var/app/org.vinegarhq.Sober/data/sober/sober_logs"
 
 

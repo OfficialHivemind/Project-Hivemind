@@ -79,6 +79,12 @@ USAGE_FILE = "use.jsonl"
 DEFAULT_TIMEOUT = 45.0
 # How long to wait when merely asking whether the server is up.
 PROBE_TIMEOUT = 2.0
+# After a question that ran out DEFAULT_TIMEOUT, none is asked for this long.
+# MEASURED 2026-12-11/12 (run 1302): with another program's model filling the
+# server, each read of a machine's panel stood 45 s and gave nothing, three
+# reads in a row after a press. The callers have a reader without the model.
+# ponytail: one fixed pause; lengthen it on repeats if 2 minutes proves short.
+QUIET_AFTER_TIMEOUT_S = 120.0
 
 # How long ollama keeps the weights resident after an answer.
 #
@@ -264,6 +270,16 @@ class VisionModel:
         beekeeping simulation", which is true and useless. Pass None to ask a
         bare question.
         """
+        # NOTHING IS ASKED ONCE A STOP IS REQUESTED (`cancelled`, set by
+        # run_farm to its stop flag): one question may take DEFAULT_TIMEOUT
+        # (45 s), longer than the window's Stop waits (25 s) before it kills.
+        # SEEN 2026-12-10: both stops that day that ran out the grace came
+        # seconds after "recycled the vision model's server" and five seconds
+        # into a walk, whose end asks the model where it is [the question in
+        # flight is ASSUMED; gui/launcher now dumps the stacks to confirm].
+        cancelled = getattr(self, "cancelled", None)
+        if callable(cancelled) and cancelled():
+            return None
         image_png = _shrink(image_png)
         if context:
             question = f"{context}{_learned_context()}\n\n{question}"
@@ -278,6 +294,12 @@ class VisionModel:
         if not self.available():
             return None
         if not self.room_to_load(essential=essential):
+            return None
+        # NOR FOR A WHILE AFTER A QUESTION TIMED OUT (QUIET_AFTER_TIMEOUT_S).
+        quiet = getattr(self, "_quiet_until", 0.0) - time.monotonic()
+        if quiet > 0:
+            self.reason = (f"the model timed out a moment ago — not asked again "
+                           f"for {quiet:.0f}s")
             return None
 
         payload = json.dumps({
@@ -301,9 +323,11 @@ class VisionModel:
                 body = json.loads(response.read().decode("utf-8"))
         except urllib.error.URLError as exc:
             self.reason = f"the model did not answer: {exc.reason}"
+            self._note_timeout(started)
             return None
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             self.reason = f"unusable reply from the model: {exc}"
+            self._note_timeout(started)
             return None
 
         text = str(body.get("response", "")).strip()
@@ -328,6 +352,12 @@ class VisionModel:
         except OSError:
             pass            # a usage line that cannot be written is not an error
 
+    def _note_timeout(self, started: float) -> None:
+        """A question that failed after most of `timeout` was a timeout: the
+        next ones are not asked for QUIET_AFTER_TIMEOUT_S."""
+        if time.monotonic() - started >= 0.8 * self.timeout:
+            self._quiet_until = time.monotonic() + QUIET_AFTER_TIMEOUT_S
+
     def unload(self) -> bool:
         """Ask ollama to drop the weights NOW, and say whether it worked.
 
@@ -345,6 +375,10 @@ class VisionModel:
         a ~20 s reload in the middle of the main's play.
         """
         if not self.enabled:
+            return False
+        # NOR WHEN OURS IS NOT THE ONE LOADED: the request names our model, and
+        # a server holding only somebody else's has nothing of ours to drop.
+        if self.loaded_models() and self.resident_bytes() == 0:
             return False
         payload = json.dumps({"model": self.model, "prompt": "",
                               "keep_alive": 0}).encode("utf-8")
@@ -386,16 +420,29 @@ class VisionModel:
                        f"room")
         return False
 
-    def resident_bytes(self) -> int:
-        """How much the server currently has loaded. 0 when nothing is."""
+    def loaded_models(self) -> list:
+        """What the server has loaded (ollama's /api/ps), [] when nothing is
+        or it cannot be asked."""
         try:
             with urllib.request.urlopen(f"{self.host}/api/ps",
                                         timeout=PROBE_TIMEOUT) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, OSError, ValueError,
                 json.JSONDecodeError):
-            return 0
-        return sum(int(m.get("size", 0)) for m in body.get("models", []))
+            return []
+        return [m for m in body.get("models", []) if isinstance(m, dict)]
+
+    def resident_bytes(self) -> int:
+        """How much of OUR model the server has loaded. 0 when none of it is.
+
+        ONLY OURS. MEASURED 2026-12-11: the machine's server held another
+        program's 12 GB model and none of ours, and this said "loaded
+        already" -- so a load went ahead into a machine without room, and
+        run_farm took that model's size for our own prompt cache.
+        """
+        ours = {self.model, f"{self.model}:latest", self.model.removesuffix(":latest")}
+        return sum(int(m.get("size", 0)) for m in self.loaded_models()
+                   if m.get("name") in ours or m.get("model") in ours)
 
     # ---- the cache --------------------------------------------------------
     def _key(self, image_png: bytes, question: str) -> str:

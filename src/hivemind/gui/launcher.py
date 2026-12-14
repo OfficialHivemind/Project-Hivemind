@@ -564,6 +564,17 @@ class BotProcess:
         except (ProcessLookupError, PermissionError, OSError):
             leads = False
         if still_there():
+            # WHERE IT WAS STUCK, before it is killed: run_farm dumps every
+            # thread's stack to var/night/stop-stack.txt on SIGUSR2. MEASURED
+            # 2026-12-10: two of five stops that day ran out the grace, both
+            # five seconds into a walk to the cannon, and nothing said why.
+            try:
+                stuck = self.farm_pid()
+                if stuck is not None and hasattr(signal, "SIGUSR2"):
+                    self._kill(stuck, signal.SIGUSR2)
+                    sleep(0.5)
+            except Exception:
+                pass
             try:
                 if leads:
                     self._killpg(pid, signal.SIGKILL)

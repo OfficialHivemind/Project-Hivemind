@@ -1109,7 +1109,8 @@ MACRO_GATHER = [
     ("Field", [("gather.auto_field", "Pick the field for me"),
                ("gather.field", "Field"),
                ("gather.follow_boost", "Follow field boosts"),
-               ("move.use_cannon", "Use the red cannon")]),
+               ("move.use_cannon", "Use the red cannon"),
+               ("move.has_glider", "I own a Parachute or Glider")]),
     ("Pollen", [("gather.convert_at", "Convert at bag %"),
                 ("gather.use_sprinklers", "Place sprinklers"),
                 ("gather.sprinklers", "Sprinklers owned"),
@@ -1172,6 +1173,7 @@ AI_OVERVIEW = [
                        ("eggs.save_diamond", "Save Diamond Eggs"),
                        ("eggs.hatch_mythic", "Hatch Mythic Eggs"),
                        ("economy.auto_jelly_off", "Game's Auto-Jelly"),
+                       ("hive.bees", "Bees in your hive (0 = not sure)"),
                        ("hive.read_bees", "Read the hive"),
                        ("goals.read_inventory", "Read the inventory")]),
     # ROADMAP H16: the slot is also chosen by clicking a hex in the Hive Planner
@@ -1600,6 +1602,8 @@ class ShellWindow(MainWindow):
             runs.addWidget(button, 1)
             self.run_buttons.append(button)
         self.start_button, self.pause_button, self.stop_button = self.run_buttons
+        self.status._check.setMinimumHeight(36)             # "Test my setup", beside them
+        runs.addWidget(self._take(self.status._check))
         grid.addLayout(runs, 1, 0)
 
         # TAKE OVER, STREAM, MODE: the classic bar's own two buttons, moved

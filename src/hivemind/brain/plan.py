@@ -532,7 +532,9 @@ def status(var_root, settings=None, clock=time.time) -> dict:
     name, line = label(choice)
     colour, colour_why = hive_colour(var_root)
     goal = {"id": choice, "label": name, "line": line, "target": target,
-            "hive": colour or progression.hive_from(settings),
+            # None while the colour is "not sure": the card must not call a
+            # new install's hive blue (seen 2026-12-10 on a new user's window)
+            "hive": colour or progression.hive_colour(settings),
             "hive_why": (f"guessed from the hive: {colour_why}" if colour
                          else f"from Settings ({colour_why})")}
     # NOW and WHY: the last trip's decision (run_farm's last_plan["decision"])

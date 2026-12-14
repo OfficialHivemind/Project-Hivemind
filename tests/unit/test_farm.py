@@ -1246,6 +1246,20 @@ def test_a_bar_that_never_drains_is_not_a_convert(clock):
     assert not cycle.converted, cycle.convert_note
 
 
+def test_a_dwell_run_past_the_ceiling_says_how_long_it_really_was(clock):
+    """A slow hive still falling at the ceiling: the note gives the real time."""
+    import re
+    hud = FakeHud(clock, [pollen(CAPACITY)] * 2
+                  + [pollen(CAPACITY - k * 1000) for k in range(1, 21)],
+                  honey_script=[honey(1), honey(1)])
+    loop, _, _, _ = build(clock, hud, stall_after=1e9, convert_seconds=20.0)
+
+    note = loop.run(cycles=1).cycles[0].convert_note
+
+    said = re.search(r"the (\d+)s convert dwell elapsed", note)
+    assert said and int(said.group(1)) > 40, note
+
+
 def test_the_errand_runs_after_a_bar_confirmed_convert(clock):
     """The point of the fix: the hand-ins were being skipped."""
     from hivemind.brain.farm import errand_is_safe

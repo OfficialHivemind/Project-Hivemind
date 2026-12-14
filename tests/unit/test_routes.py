@@ -1010,3 +1010,11 @@ def test_close_the_pass_is_look_only_and_says_so_once_a_gather(capsys):
     assert [k for a, k in inp.events if a == "press"] == ["w", "d", "w", "d"]
     said = capsys.readouterr().out
     assert said.count("close the pass would: walk s 30.0 studs, a 10.0 studs") == 1
+
+
+def test_a_leg_away_from_the_ramp_takes_the_nearest_pad():
+    """Rounded-up slot 4 on pad 3 stopped the honey dispenser's leg a pad short."""
+    runner, _ = _offset_runner(None, slot=4)
+    assert runner._slot_for(-9.2) == 4            # no nearest reading yet
+    runner.hive_slot_near = 3
+    assert runner._slot_for(-9.2) == 3 and runner._slot_for(9.2) == 4

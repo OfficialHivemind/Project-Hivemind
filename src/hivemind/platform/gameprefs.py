@@ -21,7 +21,8 @@ Not checked: Fullscreen. Our own session makes the window fullscreen on both
 platforms (platform/wlr_session RC_XML, platform/win/session
 fullscreen_focused), whatever the game's own switch says.
 
-THE FIX (`guard.fix_game_settings`, default OFF) writes only the settings
+THE FIX (`guard.fix_game_settings`, default ON on Linux, where the write is
+built and measured; OFF on Windows, where it never writes yet) writes only the settings
 with one safe right value, only while the game is closed (Roblox writes the
 file itself and would put the old values back), after a dated backup beside
 it. The frame-rate cap and graphics level are never written: which value is
@@ -107,10 +108,16 @@ RULES = {
 }
 
 
+# How a start line begins when its setting breaks the bot outright: run_farm
+# refuses to start on it.
+BREAKS = "BREAKS THE BOT: "
+
+
 def settings_file(home: Path | None = None) -> Path | None:
     """The newest-numbered GlobalBasicSettings_<n>.xml, or None."""
     if home is None:
-        home = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Roblox"
+        from ..datapaths import local_appdata
+        home = (local_appdata() / "Roblox"
                 if WINDOWS else SOBER_DIR)
     # THE GAME'S FILE, NOT STUDIO'S. MEASURED 2026-10-27 on a Windows PC with
     # Roblox Studio: %LOCALAPPDATA%\Roblox holds GlobalBasicSettings_13.xml
@@ -186,5 +193,5 @@ def start_lines(fix_on: bool, path: Path | None = None, running=game_running) ->
         return [f"could not read {path.name} ({exc})"]
     if not found:
         return lines + ["all as the bot was measured with"]
-    return lines + [f"{'BREAKS THE BOT: ' if breaks else ''}{wrong} -- {how}"
+    return lines + [f"{BREAKS if breaks else ''}{wrong} -- {how}"
                     for _, wrong, how, breaks in found]

@@ -155,36 +155,19 @@ def test_never_root_never_a_password(setup):
                                 "org.vinegarhq.Sober"]
 
 
-def test_login_runs_the_bots_session_and_the_picture_takes_control(setup):
+def test_login_is_sober_on_the_users_own_desktop(setup):
     win, main, machine, _ = setup
     machine.sober = True
     win.refresh()
     win.signin.button.click()
     [login] = FakeRunner.made
-    assert login.argv[1:] == ["-m", "hivemind.act.login"]
-    assert str(firstrun.SRC) in login.env["PYTHONPATH"]
-    assert not win.view.isHidden()
-    main.event_received.emit(StatusUpdate(running=False, paused=True, handed_over=True))
-    assert win.view.taking and win.view.control == main.send
-    main.event_received.emit(Log(message="Roblox is open.", source="login"))
-    assert "Roblox is open." in win.log.toPlainText()
+    assert login.argv == ["flatpak", "run", "--user", "org.vinegarhq.Sober"]
+    assert win.view.isHidden() and "on your desktop" in win.signin.status.text()
     win.signin.button.click()                          # Done, I'm logged in
-    assert not win.view.taking
-    assert [e.action for e in main.sent if isinstance(e, Command)] == [Action.STOP]
+    assert not [e for e in main.sent if isinstance(e, Command)]   # the bot is never told to stop
     login.finish(0)
-    assert win.login is None and win.view.isHidden()
+    assert win.login is None
     assert win.start.button.objectName() == "Primary"
-
-
-def test_the_login_hint_names_the_configured_panic_key(setup):
-    win, main, machine, _ = setup
-    main.settings = type("Panel", (), {"values": {"safety.panic_key": "F9"}})()
-    machine.sober = True
-    win.refresh()
-    win.signin.button.click()
-    main.event_received.emit(StatusUpdate(running=False, paused=True, handed_over=True))
-    assert "F9 or Done stops it." in win.signin.status.text()
-    assert "F12" not in win.signin.status.text()
 
 
 def test_start_checks_first_then_plays_and_remembers(setup):

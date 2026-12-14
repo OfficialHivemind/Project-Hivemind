@@ -209,3 +209,39 @@ def test_a_real_answer_is_kept_with_its_picture_only_when_the_folder_exists(tmp_
     kept = json.loads((tmp_path / "samples" / "abc.json").read_text())
     assert (tmp_path / "samples" / "abc.png").read_bytes() == b"\x89PNG"
     assert kept["question"] == "which field?" and kept["answer"] == "Pine Tree"
+
+
+def test_nothing_is_asked_once_a_stop_is_requested():
+    from hivemind.brain.vlm import VisionModel
+    model = VisionModel()
+    model.cancelled = lambda: True
+    assert model.ask(b"not even a png", "where am I?") is None
+
+
+def test_only_our_own_model_counts_as_loaded(tmp_path, monkeypatch):
+    """Another program's model in the same server is not ours: not 'loaded
+    already', and nothing for our unload to drop."""
+    local = VisionModel(host="http://127.0.0.1:9", model="ours:7b", cache_dir=tmp_path)
+    theirs = [{"name": "someone-elses:latest", "size": 12 * 2 ** 30}]
+    monkeypatch.setattr(local, "loaded_models", lambda: theirs)
+    assert local.resident_bytes() == 0
+    assert local.unload() is False            # no request: port 9 would refuse
+    monkeypatch.setattr(local, "loaded_models",
+                        lambda: theirs + [{"name": "ours:7b", "size": 5 * 2 ** 30}])
+    assert local.resident_bytes() == 5 * 2 ** 30
+
+
+def test_after_a_timeout_nothing_is_asked_for_a_while(server, tmp_path):
+    """Run 1302: three panel reads in a row each stood 45 s for nothing."""
+    import time
+    from hivemind.brain import vlm
+    local = VisionModel(host=server, cache_dir=tmp_path, timeout=5.0)
+    before = Stub.calls
+    local._note_timeout(time.monotonic() - 1.0)           # failed fast: no pause
+    assert local.ask(PNG, "first?", use_cache=False) is not None and Stub.calls == before + 1
+    local._note_timeout(time.monotonic() - 4.5)           # ran out its timeout
+    assert local.ask(PNG, "second?", use_cache=False) is None and Stub.calls == before + 1
+    assert "timed out" in local.reason
+    local._quiet_until = time.monotonic() - 1.0           # the pause is over
+    assert local.ask(PNG, "third?", use_cache=False) is not None
+    assert vlm.QUIET_AFTER_TIMEOUT_S >= 60

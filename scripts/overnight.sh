@@ -243,7 +243,7 @@ sys.exit(0 if ok else 1)' >> "$LEDGER" 2>&1; then
   # gate above looked (the gate waits for it before the next attempt), or
   # their account joined Roblox on another device (a disconnect, reason 273).
   if [ "$code" -eq 5 ]; then
-    echo "[overnight] the owner is playing a game (or Roblox on another device) — stopping (STOP set); press Play when done" >> "$LEDGER"
+    echo "[overnight] the bot stopped itself (your own game, Roblox on another device, a Roblox setting that breaks the bot, or the reason in the run log) — stopping (STOP set); press Start when ready" >> "$LEDGER"
     touch "$STOP"
   fi
   if [ "$code" -eq 0 ]; then

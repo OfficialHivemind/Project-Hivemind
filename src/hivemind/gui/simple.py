@@ -57,6 +57,7 @@ from ..world.settings import defaults
 from . import stream_privacy, theme
 from .panels.liveview import LiveView
 from .panels.planters import seed_colour
+from .panels.status import CHECK_TEXT, CHECK_TIP
 from .stream import GATE_KEYS, _FeedPanel, _FitLabel, _GoalsCard, _ToastLayer
 from .panels.minimap import MiniMap
 from .widgets import (Card, CountUp, Meter, ModeSwitch, PulseDot, Ring, Sparkline,
@@ -304,9 +305,10 @@ class _Header(QFrame):
         row.addWidget(self.questions, 0, Qt.AlignVCenter)
         row.addStretch(1)
         self.start = self._button("▶  Start", "Primary", "Start the bot, or resume it (F1)")
+        self.check = self._button(CHECK_TEXT, "", CHECK_TIP)
         self.pause = self._button("❚❚  Pause", "", "Pause after the current step (F2)")
         self.stop = self._button("■  Stop", "Danger", "Release every key and stop (F3)")
-        for button in (self.start, self.pause, self.stop):
+        for button in (self.start, self.check, self.pause, self.stop):
             row.addWidget(button)
         row.addSpacing(10)
         self.mode_switch = ModeSwitch()
@@ -535,6 +537,7 @@ class SimplePage(QWidget):
     """Simple mode. Fed every event the window gets (`handle`); never raises."""
 
     start_clicked = Signal()
+    check_clicked = Signal()
     pause_clicked = Signal()
     stop_clicked = Signal()
     questions_clicked = Signal()
@@ -584,6 +587,7 @@ class SimplePage(QWidget):
         self.header = _Header()
         self.mode_switch = self.header.mode_switch
         self.header.start.clicked.connect(self.start_clicked)
+        self.header.check.clicked.connect(self.check_clicked)
         self.header.pause.clicked.connect(self.pause_clicked)
         self.header.stop.clicked.connect(self.stop_clicked)
         self.header.questions.clicked.connect(self.questions_clicked)
@@ -689,6 +693,7 @@ class SimplePage(QWidget):
         """Start, Pause and Stop as the Advanced bar has them: [(enabled, text)]."""
         (start, _), (pause, pause_text), (stop, _) = buttons
         self.header.start.setEnabled(start)
+        self.header.check.setEnabled(start)
         self.header.pause.setEnabled(pause)
         self.header.pause.setText("▶  Resume" if "Resume" in pause_text else "❚❚  Pause")
         self.header.stop.setEnabled(stop)

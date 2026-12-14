@@ -1129,6 +1129,10 @@ class RouteRunner:
         self.on_step = on_step or (lambda *_: None)
         # which of the six hive slots the account owns; see _hop_to_slot
         self.hive_slot = hive_slot
+        # The same ramp readings rounded to the NEAREST pad, for the legs that
+        # walk away from the ramp (`_slot_for`); None until nav.journey has
+        # readings, and then `hive_slot` serves.
+        self.hive_slot_near: int | None = None
         self.step_gap = max(0.0, float(step_gap))
         # `watch()` is called REPEATEDLY DURING a hold, and returning True
         # stops that hold immediately. See `_sleep_watching`.
@@ -2767,6 +2771,21 @@ class RouteRunner:
                 break
         self.pace.observe(keys, moved, max(1e-6, time.monotonic() - started))
 
+    def _slot_for(self, per_slot: float) -> int:
+        """The pad number a hive_offset leg is walked with.
+
+        A LEG AWAY FROM THE RAMP HAS NO WALL TO STOP IT, so SLOT_ROUND_UP's
+        "one too big is harmless" is false for it: one too big stops a pad
+        short. MEASURED 2026-12-11 over runs 1258-1299, one pad whose ramp
+        readings were 2.4-4.4 (median 3.3): the runs that trusted slot 4
+        reached the honey dispenser 2 times in 13, those that trusted 3,
+        4 in 7. Such a leg (a negative `tiles_per_slot`) takes the readings
+        rounded to the nearest pad instead.
+        """
+        if per_slot < 0 and self.hive_slot_near is not None:
+            return int(self.hive_slot_near)
+        return int(self.hive_slot)
+
     def _hive_offset(self, step: dict, result: RouteResult) -> None:
         """Walk from the ramp to the pad this account owns, and refuse to guess.
 
@@ -2789,7 +2808,7 @@ class RouteRunner:
         per_tile = float(step.get("studs_per_tile", 4.0) or 4.0)
         keys = str(step.get("keys", "d"))
         if self.hive_slot is not None:
-            studs = (per_slot * int(self.hive_slot) + offset) * per_tile
+            studs = (per_slot * self._slot_for(per_slot) + offset) * per_tile
             if studs <= 0:
                 return
             self._walk(keys, studs, result)

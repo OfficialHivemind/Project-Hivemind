@@ -166,6 +166,7 @@ class TokenPriority(QFrame):
         row.addWidget(QLabel("Presets"))
         self.preset = QComboBox()
         self.preset.setMinimumWidth(170)
+        self.preset.setProperty("read_on_click", "preset_apply")   # the buttons beside it read it
         self.preset_apply = QPushButton("Use this preset")
         self.preset_save = QPushButton("Save this table as…")
         self.preset_delete = QPushButton("Delete preset")

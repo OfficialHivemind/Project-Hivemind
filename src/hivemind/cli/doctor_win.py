@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
 from .doctor import FAIL, OK, WARN, Check, ai_mode_check
-from ..datapaths import VAR_ROOT, _PACKAGE_ROOT
+from ..datapaths import VAR_ROOT, _PACKAGE_ROOT, local_appdata
 
 # Windows 10 1903 is build 18362 [verified: learn.microsoft.com Windows 10
 # release information]. WGC needs 1903+ (docs/pending/windows-port.md, risks).
@@ -129,7 +129,7 @@ def roblox_install() -> tuple[str | None, Path | None, bool]:
     platform/win/session launches with; the Store's app keeps its files under
     %LOCALAPPDATA%\\Packages\\ROBLOXCORPORATION.ROBLOX_* [assumed]."""
     from ..platform.win.session import newest_player, protocol_command
-    local = Path(os.environ.get("LOCALAPPDATA", Path.home()))
+    local = local_appdata()
     store = any(local.joinpath("Packages").glob("ROBLOXCORPORATION.ROBLOX*"))
     return protocol_command(), newest_player(), store
 

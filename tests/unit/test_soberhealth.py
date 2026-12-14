@@ -66,6 +66,9 @@ class Sess:
 
 def test_the_compositor_is_asked_by_its_pid(tmp_path):
     import os
+    if os.name == "nt":      # no compositor on Windows: it cannot be told
+        assert sh.compositor_alive(Sess(os.getpid())) is None
+        return
     assert sh.compositor_alive(Sess(os.getpid())) is True
     assert sh.compositor_alive(Sess(2 ** 22 + 12345)) is False
     assert sh.compositor_alive(Sess(None)) is None

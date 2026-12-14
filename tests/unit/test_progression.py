@@ -139,7 +139,8 @@ def test_the_readers(tmp_path):
 
 
 def test_the_setting_switches_the_file(tmp_path):
-    assert defaults()["progression.hive"] == "blue"
+    assert defaults()["progression.hive"] == "not sure"      # which follows the blue plan
+    assert prog.hive_from(Settings(tmp_path / "none.yaml")) == "blue"
     path = tmp_path / "settings.yaml"
     path.write_text(yaml.safe_dump({"progression.hive": "red"}))
     s = Settings(path)
@@ -156,7 +157,9 @@ def test_the_planner_puts_the_users_goals_first_and_the_progression_after(tmp_pa
     (tmp_path / "bees.json").write_text(json.dumps({"total": 40, "bees": {}, "gifted": []}))
     (tmp_path / "quests.json").write_text(json.dumps({"transcript": "Bucko Bee: Clean-up"}))
     path = tmp_path / "settings.yaml"
-    path.write_text(yaml.safe_dump({"goals.owned": "Porcelain Dipper, Porcelain Port-O-Hive, "
+    from hivemind.world.settings import ACCOUNT_WAS
+    path.write_text(yaml.safe_dump({"goals.order": ACCOUNT_WAS["goals.order"],
+                                    "goals.owned": "Porcelain Dipper, Porcelain Port-O-Hive, "
                                                    "Honey Mask, Bubble Mask"}))
     plan = goals_plan.from_files(var_root=tmp_path, settings=Settings(path),
                                  honey=3_000_000_000, rows=[], clock=lambda: 0.0)

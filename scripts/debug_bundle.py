@@ -214,7 +214,12 @@ def pick(var: Path, runs: int) -> list[Path]:
     58 incidents were saved on 26 Oct, so a saved moment is rarely the newest
     by the time the report is made."""
     night = var / "night"
-    chosen = [p for p in (night / "attempts.log", var / "gui-run.log") if p.is_file()]
+    # screen-check.png: the first in-world frame of the last start, or the
+    # wrong-size frame a start stopped on (vision/screen.report, act/bootstrap).
+    chosen = [p for p in (night / "attempts.log", var / "gui-run.log",
+                          var / "screen-check.png",
+                          # a "Test my setup" that failed (act/checkgame)
+                          night / "check-game.log", night / "check-game.png") if p.is_file()]
     logs = sorted(night.glob("run-*.log"), key=_run_number)
     chosen += logs[-runs:] if runs > 0 else []
     incidents = [d for d in (var / "incidents").glob("*") if d.is_dir()]

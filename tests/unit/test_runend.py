@@ -3,6 +3,8 @@ import os
 import socket
 from pathlib import Path
 
+import pytest
+
 import hivemind
 from hivemind.telemetry import runend
 
@@ -32,6 +34,7 @@ def test_the_farm_loops_reason_is_sorted():
     assert runend.from_report(None) == ("ended", "no reason given")
 
 
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="no unix sockets (Windows)")
 def test_a_socket_peer_is_named_by_its_pid():
     a, b = socket.socketpair(socket.AF_UNIX)
     try:

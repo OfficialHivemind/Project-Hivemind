@@ -29,11 +29,12 @@ from ..platform import session as session_mod
 from ..platform.api import Capture, CaptureFailed, GameSession, Input, PanicKey
 from ..platform.session import BSS_PLACE_ID
 from ..stream import privacy
+from ..vision import screen
 from ..vision import screenstate as ss
 from ..vision import templates as T
 from ..world.settings import Settings
 from .appui import AppUI
-from .join import join_private_server
+from .join import THEME_HINT, join_private_server
 
 SOBER = "org.vinegarhq.Sober"
 # HOW LONG TO WAIT FOR SOBER'S WINDOW. Raised from 60 s on 2026-09-20 after
@@ -198,14 +199,39 @@ NEEDS_THE_OWNER = ("Roblox shows its \"Updated Agreements\" box (Terms of Use, "
                    "start joins by itself")
 
 
+# SOBER'S OWN FIRST-LAUNCH WINDOW IS THE OWNER'S TOO. MEASURED 2026-12-09 on a
+# throwaway install of the tester package (a HOME where Sober had never run):
+# `hivemind check-game` ended "app never reached home (stuck on loading)" with
+# the dark-theme hint, and the kept screen was Sober's "Welcome to Sober"
+# window at (0, 0) 470x640 -- its licence and privacy terms and one button,
+# Continue -- with the Roblox login behind it. Every new player meets this
+# first, so it is said as what it is; its terms are theirs to accept.
+SOBER_WELCOME_BOX = (0, 0, 480, 660)
+SOBER_WELCOME_WORDS = ("welcome to sober",)
+SOBER_FIRST_LAUNCH = ("Sober shows its \"Welcome to Sober\" window: it has never been "
+                      "opened on this PC. Open Sober once yourself, press Continue, log "
+                      "in to Roblox and close it — its terms are yours to accept, never "
+                      "the bot's — then start again")
+
+
 def agreements_waiting(frame, run=subprocess.run) -> bool:
     """Is Roblox's "Updated Agreements" box on this frame?"""
+    return _box_says(frame, AGREEMENT_BOX, AGREEMENT_WORDS, run)
+
+
+def sober_welcome_waiting(frame, run=subprocess.run) -> bool:
+    """Is Sober's first-launch "Welcome to Sober" window on this frame?"""
+    return _box_says(frame, SOBER_WELCOME_BOX, SOBER_WELCOME_WORDS, run)
+
+
+def _box_says(frame, box, words, run) -> bool:
+    """Does tesseract read every one of `words` in `box` (1920x1080 space)?"""
     import cv2
     if frame is None or getattr(frame, "size", 0) == 0:
         return False
     h, w = frame.shape[:2]
     sx, sy = w / 1920.0, h / 1080.0
-    x0, y0, x1, y1 = AGREEMENT_BOX
+    x0, y0, x1, y1 = box
     crop = frame[int(y0 * sy):int(y1 * sy), int(x0 * sx):int(x1 * sx), :3]
     if crop.size == 0:
         return False
@@ -222,7 +248,7 @@ def agreements_waiting(frame, run=subprocess.run) -> bool:
     text = out.stdout.decode("utf-8", "replace") if isinstance(out.stdout, bytes) \
         else str(out.stdout)
     low = " ".join(text.lower().split())
-    return all(word in low for word in AGREEMENT_WORDS)
+    return all(word in low for word in words)
 
 
 CAPTURE_TRIES = 4
@@ -262,7 +288,8 @@ def connect_capture(make_conn, make_capture, *, tries: int = CAPTURE_TRIES,
 def start(private: bool = True, width: int = 1920, height: int = 1080,
           root: Path | None = None, verbose: bool = True,
           server: "lastserver.LastServer | None" = None,
-          keep_from: Path | None = None, row_name: str = "") -> Ready:
+          keep_from: Path | None = None, row_name: str = "",
+          link_only_s: float | None = None) -> Ready:
     """Bring everything up and land in the game world. `row_name`: the
     Servers drawer row to join (act/join `find_named_button`), "" for their own.
 
@@ -277,7 +304,7 @@ def start(private: bool = True, width: int = 1920, height: int = 1080,
                 return kept
         return _bring_up(private=private, width=width, height=height,
                          root=root, verbose=verbose, server=server,
-                         row_name=row_name)
+                         row_name=row_name, link_only_s=link_only_s)
     except BaseException:
         abandon_start()
         if server is not None:
@@ -461,26 +488,106 @@ WINDOWS_PUBLIC = ("no private server link set, joining a public Bee Swarm server
                   "(set Settings > Server > link to use your private server)")
 
 
+# WHAT THE WINDOWS START SAYS AND DOES WHILE IT WAITS FOR THE WINDOW (the lead's
+# three launch items, 2026-12-10). Before: one launch, then silence for
+# WINDOW_TIMEOUT and "Roblox never opened a window". Now:
+#   * a Roblox with no window that was already running is NAMED (never ended:
+#     win/session GHOSTS_LIVE says why);
+#   * when Roblox's updater runs instead of the game the start SAYS so once and
+#     waits WINDOWS_UPDATE_EXTRA_S longer [assumed 300 s: a client download];
+#   * when the link left nothing running for WINDOWS_RELAUNCH_AFTER_S [assumed
+#     20 s] it is opened again, at most WINDOWS_RELAUNCHES times. LOOK-ONLY
+#     until WINDOWS_RELAUNCH_LIVE: none of this has met a real Roblox yet, and
+#     a second link while a slow first one is still coming up could open two
+#     clients. Look-only it says what it would do.
+WINDOWS_UPDATING = ("roblox: Roblox is updating itself first (its updater is running, no "
+                    "game yet). Waiting for it; this can take a few minutes")
+WINDOWS_UPDATE_EXTRA_S = 300.0
+WINDOWS_RELAUNCH_AFTER_S = 20.0
+WINDOWS_RELAUNCHES = 2
+WINDOWS_RELAUNCH_LIVE = False
+
+
 def _launch_windows(session, private: bool, server, say) -> subprocess.Popen:
     """Windows: Roblox by deep link (win/session.launch_game)."""
     if server is None and private:
         # NO LINK IS NO LONGER A STOP (owner, 19 Oct: needing a link makes
         # Windows harder): a public Bee Swarm server, roblox://placeId=...
         say(WINDOWS_PUBLIC)
-    game = session.launch_game(server.uri() if server is not None else None)
+    for pid, age in session.windowless():
+        say(f"roblox: a Roblox with no window was already running (pid {pid}, "
+            f"{age / 60:.0f} min old); left alone")
+    link = server.uri() if server is not None else None
+    game = session.launch_game(link)
     _STARTING["game"] = game
     say(f"roblox: launched by deep link (pid {game.pid})")
     # THE WINDOW BEFORE THE CAPTURE: on Linux capture rides the compositor,
     # there before the game; here it is the game's window (win/capture), so
     # the handshake would fail on a window that is not open yet.
-    deadline = time.monotonic() + WINDOW_TIMEOUT
+    began = time.monotonic()
+    deadline = began + WINDOW_TIMEOUT
+    nothing_since, relaunches, updating = None, 0, False
     while not session.game_window_open():
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f"Roblox never opened a window in {WINDOW_TIMEOUT:.0f}s "
-                               f"(Roblox windows: {session.describe_windows()})")
+        now = time.monotonic()
+        if now >= deadline:
+            raise RuntimeError(f"Roblox never opened a window in {deadline - began:.0f}s"
+                               + (" (its updater was running)" if updating else "")
+                               + f" (Roblox windows: {session.describe_windows()})")
+        state = session.launch_state()
+        if state == "updating" and not updating:
+            updating = True
+            deadline += WINDOWS_UPDATE_EXTRA_S
+            say(WINDOWS_UPDATING)
+        if state != "nothing":
+            nothing_since = None
+        elif nothing_since is None:
+            nothing_since = now
+        elif now - nothing_since >= WINDOWS_RELAUNCH_AFTER_S and relaunches < WINDOWS_RELAUNCHES:
+            relaunches, nothing_since = relaunches + 1, None
+            if WINDOWS_RELAUNCH_LIVE:
+                game = session.launch_game(link)
+                _STARTING["game"] = game
+                say(f"roblox: the link left nothing running after {WINDOWS_RELAUNCH_AFTER_S:.0f}s; "
+                    f"opened it again (try {relaunches + 1}, pid {game.pid})")
+            else:
+                say(f"roblox: the link left nothing running after {WINDOWS_RELAUNCH_AFTER_S:.0f}s; "
+                    f"would open it again (look-only)")
         time.sleep(1)
     say(session.fullscreen_focused())      # the client sized before the capture crops it
     return game
+
+
+# THE WINDOW IS SIZED BY A KWIN SCRIPT ONLY (platform/session SIZE_SCRIPT), so
+# on any other desktop nobody sizes it. Said at the start; the gate below is
+# what stops a wrong size.
+NO_KWIN = ("the game's window could not be sized to {width}x{height}: Hivemind can "
+           "only do that on KDE Plasma (Wayland) today, and KWin did not answer "
+           "(is this KDE Plasma, and is qdbus6 or qdbus-qt6 installed?). The start stops below "
+           "if the window is another size")
+
+
+def wrong_size(frame, windows: bool, said: str = "") -> str:
+    """'' when the game picture is 1920x1080, else why the start stops and
+    what to do, in plain words. Every box and click is measured at that size
+    and the game's GUI does not stretch (vision/screen), so another size
+    misreads and misclicks everything. `said`: Windows' own sizing line
+    (platform/win/session fullscreen_focused), which says NOT when the
+    client area stayed another size."""
+    h, w = frame.shape[:2]
+    client_off = windows and "NOT" in said
+    if (w, h) == (screen.BASE_W, screen.BASE_H) and not client_off:
+        return ""
+    fix = ("Put Roblox on a monitor of at least 1920x1080, set Windows Settings > "
+           "Display > Scale to 100% for that monitor, then press Start again")
+    if client_off and (w, h) == (screen.BASE_W, screen.BASE_H):
+        return f"the Roblox window did not stay at 1920x1080 ({said}). {fix}"
+    if windows:
+        return (f"the Roblox window is {w}x{h}, but Hivemind needs it at exactly "
+                f"1920x1080. {fix}" + (f" ({said})" if client_off else ""))
+    return (f"the game window is {w}x{h}, but Hivemind needs it at exactly "
+            f"1920x1080. Hivemind sizes the window itself only on KDE Plasma "
+            f"(Wayland): log in to that desktop on a screen that fits a "
+            f"1920x1080 window, then press Start again")
 
 
 def _keep_screen(frame, reason: str, root: Path, say) -> None:
@@ -496,7 +603,8 @@ def _keep_screen(frame, reason: str, root: Path, say) -> None:
 
 
 def _bring_up(private: bool, width: int, height: int, root: Path | None,
-              verbose: bool, server=None, row_name: str = "") -> Ready:
+              verbose: bool, server=None, row_name: str = "",
+              link_only_s: float | None = None) -> Ready:
     """The body of `start`."""
     root = root or Path(__file__).resolve().parents[3]
     started = time.monotonic()
@@ -522,6 +630,8 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
             sized = ""
         if sized and sized != "sized":
             say(f"the session's window could not be sized to {width}x{height}: {sized}")
+        elif not sized and not getattr(session, "headless", False):
+            say(NO_KWIN.format(width=width, height=height))
     _STARTING.clear()
     _STARTING["session"] = session           # see abandon_start
 
@@ -568,6 +678,11 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
                 return finish(False, NEEDS_THE_OWNER)
         except Exception as exc:
             say(f"could not look for the agreements box ({exc})")
+        try:
+            if frame is not None and sober_welcome_waiting(frame):
+                reason = SOBER_FIRST_LAUNCH
+        except Exception as exc:
+            say(f"could not look for Sober's welcome window ({exc})")
         # AND ITS SCREEN IS KEPT like a failed join's (ROADMAP A7): 25 Oct
         # 21:42-21:48 (run-1208/1209) two starts ended "stuck on loading"
         # with Sober's own window up and nothing saved to say what it showed.
@@ -588,9 +703,10 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
         except OSError:
             return ""
 
-    def stuck_on(state, what: str) -> Ready:
+    def stuck_on(state, what: str, hint: str = "") -> Ready:
         why = crashed()
-        return stuck(f"Sober crashed: {why}" if why else f"{what} (stuck on {state.value})")
+        return stuck(f"Sober crashed: {why}" if why
+                     else f"{what} (stuck on {state.value}){hint}")
 
     deadline = time.monotonic() + WINDOW_TIMEOUT
     while time.monotonic() < deadline and not session.game_window_open():
@@ -614,7 +730,8 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
     if server is not None:
         say(f"joining the server this account was last in (server "
             f"{server.digest}) by its link")
-        state = ui.wait_for(ss.Screen.IN_GAME, timeout=LINK_TIMEOUT, give_up=crashed)
+        state = ui.wait_for(ss.Screen.IN_GAME, timeout=link_only_s or LINK_TIMEOUT,
+                            give_up=crashed)
         if crashed():                    # Sober's fault, not that server's
             return stuck(f"Sober crashed: {crashed()}")
         there = state is ss.Screen.IN_GAME
@@ -626,8 +743,17 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
             f"not tried again")
     if there:
         pass
+    elif link_only_s and server is not None:
+        # THIS SERVER OR NOTHING (the night finder's look, brain/hop.find_night).
+        # SEEN live 2026-12-11: a link sat on Roblox's own loading screen
+        # ("Unknown Status") for LINK_TIMEOUT and then WORLD_TIMEOUT more, 7.5
+        # minutes, with fifteen other servers waiting to be looked at.
+        return stuck(f"the link to server {server.digest} did not reach the world in "
+                     f"{link_only_s:.0f}s (on {state.value})")
     elif current.WINDOWS and server is not None:
-        return stuck(f"the link to server {server.digest} did not reach the world "
+        return stuck((f"{lastserver.LINK_DID_NOT_JOIN}: "
+                      if isinstance(server, lastserver.ShareLink) else "")
+                     + f"the link to server {server.digest} did not reach the world "
                      f"(Windows joins by link only, so there is no drawer to fall back to)")
     elif private and not current.WINDOWS:     # Windows has no app home: a public join waits below
         state = ui.wait_for(ss.Screen.APP_HOME, ss.Screen.IN_GAME,
@@ -636,7 +762,9 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
             say("already in a world; not navigating")
         else:
             if state is not ss.Screen.APP_HOME:
-                return stuck_on(state, "app never reached home")
+                # the hint only where a dark home could be the cause, not a dialog
+                return stuck_on(state, "app never reached home", THEME_HINT if state in (
+                    ss.Screen.LOADING, ss.Screen.UNKNOWN) else "")
             say(f"app home after {time.monotonic() - started:.0f}s")
             label = T.load(root / "data/templates/ui/servers_label.png")
             try:
@@ -669,7 +797,24 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
         # CHECKED AGAIN IN THE WORLD: Roblox may resize its window while it
         # loads (run 5 ended at 1920x1009 with nothing said), so the size the
         # boxes need is verified -- and fixed -- once more here.
-        say(session.fullscreen_focused())
+        sized = session.fullscreen_focused()
+        say(sized)
+    # THE FRAME-SIZE GATE (wrong_size): a game that is not 1920x1080 is not
+    # farmed on. Its screen is kept like any failed start's, and as
+    # var/screen-check.png, which the debug bundle sends.
+    try:
+        frame = ui.frame()
+    except Exception:
+        frame = None
+    wrong = "" if frame is None else wrong_size(frame, current.WINDOWS, sized or "")
+    if wrong:
+        try:
+            import cv2
+            _keep_screen(frame, "wrong size", root, say)
+            cv2.imwrite(str(root / "var" / "screen-check.png"), frame[:, :, :3])
+        except Exception as exc:
+            say(f"could not save the failing screen ({exc})")
+        return finish(False, wrong)
     inp.focus_game()          # Roblox needs a pointer-enter before keys register
     time.sleep(0.8)
     say(f"in game after {time.monotonic() - started:.0f}s")

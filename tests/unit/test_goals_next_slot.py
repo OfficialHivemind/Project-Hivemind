@@ -39,13 +39,17 @@ def test_an_order_without_the_slot_is_left_alone():
     assert goals.with_next_slot(d, 34, SLOTS) is d
 
 
-def test_the_shipped_file_puts_the_bubble_mask_ahead_of_the_slot():
-    # the owner, 2026-10-06: the Bubble Mask, then the Diamond Mask or what
-    # the blue hive guide says (it was the slot first since 2026-10-01)
-    order = goals.load()["default_order"]
+def test_the_old_gear_order_puts_the_bubble_mask_ahead_of_the_slot():
+    # the Bubble Mask, then the Diamond Mask or what the blue hive guide says.
+    # No longer the shipped default (one account's list): the file ships the
+    # next hive slot alone, and the old order is a `goals.order` to type.
+    from hivemind.world.settings import ACCOUNT_WAS
+    assert goals.load()["default_order"] == ["hive_slot"]
+    order = goals._names(ACCOUNT_WAS["goals.order"])
     assert order.index("bubble_mask") < order.index("hive_slot<=42")
     assert order.index("hive_slot<=42") < order.index("diamond_mask")
-    plan = goals.build(goals.with_next_slot(goals.load(), 39), honey=51_392_864)
+    plan = goals.build(goals.with_next_slot(dict(goals.load(), default_order=order), 39),
+                       honey=51_392_864)
     keys = [r.key for r in plan.rows]
     assert "hive_slot_40" in keys and "diamond_mask" in keys
     assert keys.index("bubble_mask") < keys.index("hive_slot_40") < keys.index("diamond_mask")

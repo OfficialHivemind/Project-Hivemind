@@ -123,3 +123,35 @@ def test_start_refused(monkeypatch, capsys):
     assert run_farm.main() == run_farm.GAME_GUARD_EXIT
     assert "you're playing Minecraft — not starting" in capsys.readouterr().out
     assert lock.exists() == held                     # the real lock was never taken
+
+
+def test_end_orphans_ends_only_what_is_under_the_bots_launcher(tmp_path):
+    """Live 2026-12-10: a killed stop on labwc left the bot's Sober behind and
+    the next start was refused as "your own Sober"."""
+    import os
+    from hivemind.platform import gameguard
+
+    def process(pid, ppid, argv):
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "status").write_bytes(f"Name:\tx\nPPid:\t{ppid}\nUid:\t{os.getuid()}\t0\n".encode())
+        (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+        (d / "comm").write_bytes(b"x\n")
+
+    process(100, 1, ["sh", "-c", '"$@"', gameguard.OURS_TAG, "flatpak", "run"])
+    process(101, 100, ["bwrap", "--args", "77", "--", "sober"])       # the bot's
+    process(200, 1, ["bwrap", "--args", "77", "--", "sober"])         # the owner's own
+    sent = []
+
+    def kill(pid, sig):
+        sent.append(pid)
+        import shutil
+        shutil.rmtree(tmp_path / str(pid))
+
+    assert gameguard.end_orphans(proc=tmp_path, kill=kill, sleep=lambda s: None) == 2
+    assert sorted(sent) == [100, 101] and (tmp_path / "200").exists()
+    # and the guard does not call the bot's orphan "the owner playing"
+    process(101, 100, ["bwrap", "--args", "77", "--", "sober"])
+    process(100, 1, ["sh", "-c", '"$@"', gameguard.OURS_TAG])
+    (tmp_path / "200").rename(tmp_path / "x200")
+    assert gameguard.playing(proc=tmp_path) is None

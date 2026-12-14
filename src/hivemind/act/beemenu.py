@@ -264,8 +264,9 @@ GIFTED_HASTY_MOVESPEED = 1.15
 
 def movespeed_bonus(path: Path) -> tuple[float, str]:
     """(the factor on move.walkspeed, why) from var/bees.json. A read without
-    stars goes by whether a Hasty Bee is counted; no read at all falls
-    back to the default."""
+    stars goes by whether a Hasty Bee is counted; no read at all is no
+    bonus (a fresh install: most hives have no gifted Hasty, and assuming
+    one made every walk stop short)."""
     body = load(path)
     if "gifted" in body:
         on = "hasty" in (body.get("gifted") or [])
@@ -273,10 +274,10 @@ def movespeed_bonus(path: Path) -> tuple[float, str]:
                else "no gifted Hasty Bee in the bee menu")
     else:
         counts = body.get("bees") or body.get("rejected") or {}
-        on = bool(counts.get("hasty")) if counts else True
+        on = bool(counts.get("hasty"))
         why = ("a Hasty Bee counted, taken as the gifted one (no star read yet)" if on and counts
                else "no Hasty Bee counted" if counts
-               else "no bee menu read yet: default assumed")
+               else "no bee menu read yet: no bonus assumed")
     return (GIFTED_HASTY_MOVESPEED if on else 1.0), why
 
 

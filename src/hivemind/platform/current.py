@@ -46,11 +46,57 @@ __all__ = ["kept", "paths", "files", "gameguard", "memory", "make_session",
            "attach_session", "connect", "make_capture", "make_input", "make_panic"]
 
 
-def _session_class():
-    """Linux: the `platform.compositor` setting's session -- the nested
-    Hyprland (the default) or a headless labwc (wlr_session, RL1b)."""
+HYPRLAND_MIN = (0, 56)               # nested.lua; built and measured on 0.56.2
+COMPOSITOR_ENV = "HIVEMIND_COMPOSITOR"   # one run's choice, over the setting
+
+
+def hyprland_version(text: str) -> tuple[int, ...] | None:
+    import re
+    match = re.search(r"Hyprland\s+v?(\d+)\.(\d+)(?:\.(\d+))?", text)
+    return tuple(int(g) for g in match.groups() if g is not None) if match else None
+
+
+def _hyprland_fits() -> bool:
+    """Can the nested Hyprland run here: KDE Plasma on Wayland (only KWin
+    sizes its window to 1920x1080, cli/doctor.desktop_check) and a Hyprland
+    new enough (HYPRLAND_MIN)?"""
+    import os
+    import shutil
+    import subprocess
+    if "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
+        return False
+    if not (os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    hypr = shutil.which("hyprland") or shutil.which("Hyprland")
+    if not hypr:
+        return False
+    try:
+        said = subprocess.run([hypr, "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    version = hyprland_version((said.stdout or "") + (said.stderr or ""))
+    return version is not None and version[:2] >= HYPRLAND_MIN
+
+
+def compositor() -> str:
+    """"hyprland" or "labwc": $HIVEMIND_COMPOSITOR, else the
+    `platform.compositor` setting. "auto" (the default) is the nested Hyprland
+    where it can run, as before, and the headless labwc everywhere else:
+    GNOME, X11, and the distros whose Hyprland is too old. MEASURED live
+    2026-12-10: the real game in headless labwc 0.20.3 joined the private
+    server in 74 s, 1920x1080, 62 frames a second, keys and a click took."""
+    import os
     from ..world.settings import Settings
-    if Settings().get("platform.compositor", "hyprland") == "labwc":
+    chosen = os.environ.get(COMPOSITOR_ENV) or str(Settings().get("platform.compositor", "auto"))
+    if chosen in ("hyprland", "labwc"):
+        return chosen
+    return "hyprland" if _hyprland_fits() else "labwc"
+
+
+def _session_class():
+    """Linux: `compositor()`'s session -- the nested Hyprland or a headless
+    labwc (wlr_session, RL1b)."""
+    if compositor() == "labwc":
         from .wlr_session import WlrSession
         return WlrSession
     from .session import Session

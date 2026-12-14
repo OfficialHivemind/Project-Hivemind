@@ -46,7 +46,8 @@ from ..platform.lastserver import BSS_PLACE_ID
 OFF, VICIOUS = "off", "vicious hunt at night"
 CHOICES = [OFF, VICIOUS]
 # LOOK-ONLY: the decision is made and said ("hop would: ..."), nothing leaves.
-HOP_LIVE = False
+# LIVE since 2026-12-10 for whoever sets server.hop (off by default).
+HOP_LIVE = True
 PUBLIC_URI = f"roblox://placeId={BSS_PLACE_ID}"
 # A "night" of the budget: local noon to noon, so one overnight run is one.
 NIGHT_TURNS_AT_HOUR = 12
@@ -261,10 +262,13 @@ def arrived(state: dict, digest: str | None) -> tuple[dict, bool]:
 # ping); requests got 429 with "Retry-After: 5" after 3-5 in under a minute
 # (the 6th of a run 10 s apart). [ASSUMED] `ping` is the server's
 # players' ping (Roblox's docs do not say), so it only breaks ties.
-# PICK_LIVE False: the hop (if HOP_LIVE) still joins a random server by the
-# placeId link and says "hop would: join <digest> (...)" -- the gameInstanceId
-# link has NOT been seen working on Sober yet (ROADMAP M10b blocker (1)).
-PICK_LIVE = False
+# PICK_LIVE: the hop (if HOP_LIVE) joins the chosen server by its
+# gameInstanceId link. SEEN WORKING ON SOBER 2026-12-10 (a look-only probe,
+# six public joins on headless labwc): three servers picked off the list, all
+# three landed on the one asked for (the client log's JobId digest), each
+# join 22-24 s; the three random joins took 22-23 s; one of the six servers
+# was at night (vision/night grass share 0.33 against under 0.0001 by day).
+PICK_LIVE = True
 SERVERS_URL = (f"https://games.roblox.com/v1/games/{BSS_PLACE_ID}/servers/Public"
                f"?sortOrder=Asc&excludeFullGames=true&limit=100")
 TRIED_S = 20 * 60.0            # a tried server is not picked again for this long
@@ -332,7 +336,38 @@ def pick(rows, state: dict, now: float):
                default=None)
 
 
-def choose(state: dict, now: float, *, get=_get_json, sleep=time.sleep):
+def pick_lived_in(rows, state: dict, now: float, rng=None):
+    """A fit row with company, at random: for the night finder. MEASURED live
+    2026-12-10: `pick` (the emptiest) gave a 1-of-6 server every time, and 14
+    of those in a row were by day; the one night that day came from Roblox's
+    own random join. [ASSUMED] a server with one player in it has only just
+    opened and its clock is still on its first day. Two free hives are left."""
+    import random
+    tried = _tried(state, now)
+    ok = [r for r in rows or [] if isinstance(r, dict) and fit(r, tried)
+          and 2 <= int(r["playing"]) <= int(r["maxPlayers"]) - 2]
+    return (rng or random).choice(ok) if ok else None
+
+
+def lived_in_servers(state: dict, now: float, count: int, *, get=_get_json,
+                     sleep=time.sleep, rng=None) -> tuple[list, str]:
+    """(up to `count` servers with company, what the list said): ONE request
+    for the night finder's whole round. MEASURED live 2026-12-10: a request a
+    server was answered 'too many requests' after about twenty in ten minutes."""
+    import random
+    got, why = _page(SERVERS_URL, get, sleep)
+    if got is None:
+        return [], why
+    tried = _tried(state, now)
+    ok = [r for r in got.get("data") or [] if isinstance(r, dict) and fit(r, tried)
+          and 2 <= int(r["playing"]) <= int(r["maxPlayers"]) - 2]
+    (rng or random).shuffle(ok)
+    return ([(lastserver.LastServer(r["id"], "", now, "public server list"),
+              f"{r['playing']}/{r['maxPlayers']} players") for r in ok[:max(0, int(count))]],
+            f"{len(ok)} with company of {len(got.get('data') or [])} listed")
+
+
+def choose(state: dict, now: float, *, get=_get_json, sleep=time.sleep, pick_fn=None):
     """(lastserver.LastServer to join | None, what to say): the public list
     read page by page (cursor) until a fit untried server is found. The
     JobId goes into Sober's argv only; the sentence names its digest."""
@@ -344,7 +379,7 @@ def choose(state: dict, now: float, *, get=_get_json, sleep=time.sleep):
             return None, why
         rows = got.get("data") or []
         seen += len(rows)
-        row = pick(rows, state, now)
+        row = (pick_fn or pick)(rows, state, now)
         if row is not None:
             server = lastserver.LastServer(row["id"], "", now, "public server list")
             ping = row.get("ping")
@@ -354,6 +389,57 @@ def choose(state: dict, now: float, *, get=_get_json, sleep=time.sleep):
         if not cursor:
             break
     return None, f"no fit untried server in {seen} listed"
+
+
+# THE NIGHT FINDER. A hop does not wait in a day server for its night: it
+# joins listed servers one after another, looks once at spawn, and keeps the
+# first one that is at night. MEASURED live 2026-12-10 (six public joins on
+# Sober): 22-24 s a join, the night plain at spawn (vision/night's grass share
+# 0.33 against under 0.0001 by day), one server in six at night. So a night
+# server costs about two and a half minutes -- and the game is already open
+# in it, which matters: a night is 2:35 and the spike goes after five minutes.
+NIGHT_FIND_TRIES = 16     # one server in six to ten is at night (10 Dec: 1 of 6, then 0 of 8)
+
+
+# After a game that did not open is closed, the next join waits this long.
+# SEEN live 2026-12-11 (the first join after a reboot never opened a window):
+# the join right behind it died with "An instance of Sober is already running".
+SETTLE_AFTER_FAIL_S = 8.0
+
+
+def find_night(state: dict, *, join, night_at, servers_fn=None, clock=time.time,
+               tries: int = NIGHT_FIND_TRIES, say=print, sleep=time.sleep,
+               stopped=None):
+    """(the open game in a night server | None, its server | None, state).
+    `join(server)` opens the game there and returns bootstrap's Ready;
+    `night_at(ready)` looks once. A day server's game is closed again. None
+    when the list gave nothing or `tries` servers were all by day: the
+    caller hops the old way (one server, waited in)."""
+    servers, said = (servers_fn or lived_in_servers)(state, clock(), tries)
+    if not servers:
+        say(f"night finder: no server to try ({said})")
+        return None, None, state
+    say(f"night finder: {len(servers)} server(s) to look at ({said})")
+    for n, (server, what) in enumerate(servers, 1):
+        if stopped is not None and stopped():       # a Stop ends the round between servers
+            say("night finder: stop requested — no more servers")
+            return None, None, state
+        state = picked(state, server, clock())
+        ready = join(server)
+        if not getattr(ready, "ok", False):
+            say(f"night finder: server {server.digest} did not open "
+                f"({getattr(ready, 'reason', '?')})")
+            ready.close()
+            sleep(SETTLE_AFTER_FAIL_S)
+            continue
+        if night_at(ready):
+            say(f"night finder: server {server.digest} ({what}) is at night — staying "
+                f"(server {n} of {len(servers)})")
+            return ready, server, state
+        say(f"night finder: server {server.digest} ({what}) is by day — leaving "
+            f"(server {n} of {len(servers)})")
+        ready.close()
+    return None, None, state
 
 
 def picked(state: dict, server, now: float) -> dict:

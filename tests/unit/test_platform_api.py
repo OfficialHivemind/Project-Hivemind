@@ -97,6 +97,32 @@ def test_capture_errors_live_in_api_and_are_reexported():
     assert issubclass(api.CaptureTimeout, api.CaptureFailed)
 
 
+def test_the_windows_logs_folder_needs_no_home_folder(monkeypatch, tmp_path):
+    """platform/lastserver asks for it at import: a child started with a bare
+    env (no USERPROFILE, no LOCALAPPDATA) must still import the bot."""
+    from hivemind import datapaths as dp
+    monkeypatch.setattr(dp, "WINDOWS", True)
+
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+    monkeypatch.setattr(dp.Path, "home", staticmethod(no_home))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert dp.session_logs_dir() == tmp_path / "Roblox" / "logs"
+    monkeypatch.delenv("LOCALAPPDATA")
+    assert dp.session_logs_dir().parts[-4:] == ("AppData", "Local", "Roblox", "logs")
+
+
+def test_utf8_mode_is_named_for_the_children(monkeypatch):
+    """A child does not inherit `-X utf8`; the environment carries it."""
+    from hivemind import datapaths as dp
+    env = {}
+    assert dp.pass_utf8_mode_on(env, utf8_mode=1) and env == {"PYTHONUTF8": "1"}
+    assert not dp.pass_utf8_mode_on(env, utf8_mode=1)          # already there
+    assert not dp.pass_utf8_mode_on({}, utf8_mode=0)           # not ours to turn on
+    kept = {"PYTHONUTF8": "0"}
+    assert not dp.pass_utf8_mode_on(kept, utf8_mode=1) and kept == {"PYTHONUTF8": "0"}
+
+
 def test_linux_paths_are_the_old_literals(monkeypatch):
     """Phase 2 step 2: the Paths functions move nothing on Linux."""
     import os

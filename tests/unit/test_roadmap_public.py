@@ -13,7 +13,7 @@ import hivemind
 from hivemind.gui.panels import credits
 
 REPO = Path(hivemind.__file__).resolve().parents[2]
-ITEM = re.compile(r"- \*\*(?:([A-Z$][A-Za-z0-9$]*)(?: / [A-Z$][A-Za-z0-9$]*)? · )?[^*]+\*\* `(\w+)`")
+ITEM = re.compile(r"- \*\*(?:([A-Z$][A-Za-z0-9$-]*)(?: / [A-Z$][A-Za-z0-9$-]*)? · )?[^*]+\*\* `(\w+)`")
 # Other macros' names as sha256 prefixes, one per line, in a git-ignored file
 # so the public tree carries no list of them; the guard skips without it.
 OTHER_MACROS_FILE = REPO / "tests" / ".private" / "other_macros.txt"

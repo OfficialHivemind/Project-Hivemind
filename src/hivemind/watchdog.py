@@ -228,7 +228,7 @@ class Watchdog:
                 if code == LOCKED:
                     self.say("another run_farm holds var/night/farm.lock — retrying after the gap")
                 if code == GAME_GUARD:
-                    self.say("the owner is playing a game (or Roblox on another device) — stopping (STOP set); press Play when done")
+                    self.say("the bot stopped itself (your own game, Roblox on another device, a Roblox setting that breaks the bot, or the reason in the run log) — stopping (STOP set); press Start when ready")
                     touch(STOP)
                 if code == 0:
                     self.say("exited 0 but no cycle limit was set — restarting")

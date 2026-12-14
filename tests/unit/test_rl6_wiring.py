@@ -214,11 +214,20 @@ class WinSessionStub:
 
     def launch_game(self, link):
         self.launched = link
+        self.launches = getattr(self, "launches", 0) + 1
         return types.SimpleNamespace(pid=590)
 
     def game_window_open(self):
         self.looks += 1
         return self.looks > self.opens_after
+
+    state, ghosts = "starting", ()
+
+    def launch_state(self):
+        return self.state
+
+    def windowless(self):
+        return list(self.ghosts)
 
     def describe_windows(self):
         return "no Roblox window"
@@ -257,6 +266,62 @@ def test_windows_window_that_never_opens_fails_the_start(monkeypatch):
     monkeypatch.setattr(bootstrap.time, "sleep", lambda s: None)
     with pytest.raises(RuntimeError, match="never opened a window"):
         bootstrap._launch_windows(WinSessionStub(opens_after=10 ** 6), False, None, print)
+
+
+def _ticking(monkeypatch, step=1.0):
+    t = [0.0]
+
+    def monotonic():
+        t[0] += step
+        return t[0]
+    monkeypatch.setattr(bootstrap.time, "monotonic", monotonic)
+    monkeypatch.setattr(bootstrap.time, "sleep", lambda s: None)
+
+
+def test_windows_start_names_a_windowless_roblox_and_leaves_it(monkeypatch):
+    _ticking(monkeypatch)
+    said = []
+    s = WinSessionStub()
+    s.ghosts = [(4242, 600.0)]
+    bootstrap._launch_windows(s, False, None, said.append)
+    assert any("pid 4242" in m and "10 min old" in m and "left alone" in m for m in said)
+    assert s.launches == 1
+
+
+def test_windows_start_says_roblox_is_updating_once_and_waits_longer(monkeypatch):
+    _ticking(monkeypatch)
+    said = []
+    s = WinSessionStub(opens_after=bootstrap.WINDOW_TIMEOUT + 50)   # past the plain wait
+    s.state = "updating"
+    bootstrap._launch_windows(s, False, None, said.append)
+    assert said.count(bootstrap.WINDOWS_UPDATING) == 1 and s.launches == 1
+    s = WinSessionStub(opens_after=10 ** 6)
+    s.state = "updating"
+    with pytest.raises(RuntimeError, match=r"its updater was running"):
+        bootstrap._launch_windows(s, False, None, lambda m: None)
+
+
+def test_windows_link_that_opens_nothing_is_look_only_then_live(monkeypatch):
+    _ticking(monkeypatch)
+    said = []
+    s = WinSessionStub(opens_after=10 ** 6)
+    s.state = "nothing"
+    with pytest.raises(RuntimeError, match="never opened a window"):
+        bootstrap._launch_windows(s, False, None, said.append)
+    would = [m for m in said if "would open it again (look-only)" in m]
+    assert s.launches == 1 and len(would) == bootstrap.WINDOWS_RELAUNCHES
+    monkeypatch.setattr(bootstrap, "WINDOWS_RELAUNCH_LIVE", True)
+    said.clear()
+    s = WinSessionStub(opens_after=10 ** 6)
+    s.state = "nothing"
+    with pytest.raises(RuntimeError):
+        bootstrap._launch_windows(s, False, None, said.append)
+    assert s.launches == 1 + bootstrap.WINDOWS_RELAUNCHES            # and never more
+    assert any("opened it again (try 2" in m for m in said)
+    s = WinSessionStub(opens_after=10 ** 6)                          # a slow start is not "nothing"
+    with pytest.raises(RuntimeError):
+        bootstrap._launch_windows(s, False, None, lambda m: None)
+    assert s.launches == 1
 
 
 def test_detach_on_windows_keeps_the_games_pid_and_start(monkeypatch, tmp_path):

@@ -206,6 +206,8 @@ who sent them are in the app under Settings → Credits.
 - **H16 · Gifted Basic grinding** `testing`: Basic Egg, then jelly, until the Basic bee is gifted.
 - **H4 · Beequips** `next`: equip, wax and swap by hive colour.
 - **H18 · Red hive AI** `next`: Scorching Star tokens, flames, Precise targets. Needs red-hive testers.
+- **WIN-1 · Use your PC while it plays (Windows)** `next` *(community idea)*: the bot keeps playing while the game is not the window in front.
+- **T18 · Mask swap for converting** `planned` *(community idea)*: wear the Honey Mask to convert at the hive, then switch back to gather.
 - **H1 · Royal Jelly rolling** `planned` *(community idea)*: stops on gifted or mythic, or on the bee you pick; Star Jelly only if you turn it on; Diamond Eggs are kept.
 - **H2 · Treats and bond** `planned` for the bees that matter.
 - **H3 · Hive analysis** `planned` *(community idea)*: which bees to add or drop.

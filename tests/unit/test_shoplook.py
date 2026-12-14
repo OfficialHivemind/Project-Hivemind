@@ -6,6 +6,7 @@ import shutil
 
 import pytest
 
+import hivemind
 from hivemind.act import shoplook
 
 
@@ -511,7 +512,7 @@ def test_a_bare_purchase_button_is_taken_with_the_price_line():
 def test_a_windows_red_close_square_is_found_by_its_colours():
     import cv2
     from pathlib import Path
-    fix = Path(__file__).resolve().parents[1] / "fixtures"
+    fix = Path(hivemind.__file__).resolve().parents[2] / "tests" / "fixtures"
     blender = cv2.imread(str(fix / "shoplook/wiki-blender-window.png"))      # the wiki's picture
     x, y = shoplook.find_close_x(blender)
     assert 20 <= x <= 60 and 15 <= y <= 55
@@ -527,7 +528,7 @@ def test_an_owned_items_dimmed_button_is_still_the_window():
     from pathlib import Path
 
     import cv2
-    fix = Path(__file__).resolve().parents[1] / "fixtures" / "shoplook"
+    fix = Path(hivemind.__file__).resolve().parents[2] / "tests" / "fixtures" / "shoplook"
     owned = cv2.imread(str(fix / "mts-equipped.jpg"))
     assert shoplook.bar_there(owned)
     assert shoplook.arrow_there(owned) and shoplook.arrow_there(owned, shoplook.ARROW_LEFT)
@@ -569,7 +570,7 @@ def test_a_two_line_button_reads_as_one():
     from pathlib import Path
 
     import cv2
-    frame = cv2.imread(str(Path(__file__).resolve().parents[1] / "fixtures" / "shoplook" / "mts-buy.jpg"))
+    frame = cv2.imread(str(Path(hivemind.__file__).resolve().parents[2] / "tests" / "fixtures" / "shoplook" / "mts-buy.jpg"))
     name, price, button = [p.strip() for p in shoplook.window_text(frame).split("|")]
     assert name == "Spark Staff"
     assert shoplook._number(price) == shoplook._number(button) == 60_000_000
@@ -630,3 +631,92 @@ def test_a_survey_whose_walk_there_missed_waits_an_hour_not_six(tmp_path):
     six_h, later = 6 * 3600.0, shoplook.VIA_MISS_RETRY_SECONDS + 1
     assert shoplook.not_due(path, "pro_shop_survey_door_jump", six_h, clock=lambda: later) == ""
     assert "tried" in shoplook.not_due(path, "jelly_roll", six_h, clock=lambda: later)
+
+
+def test_a_panel_is_read_without_the_model_and_a_bad_timer_is_no_read():
+    """Live need 2026-12-10: a new install has the vision model off."""
+    import cv2
+    import shutil
+    from pathlib import Path
+    from hivemind.act import shoplook
+    from hivemind.act.errands import countdown_seconds
+    if shutil.which("tesseract") is None:      # a dev checkout; the installed app ships it
+        pytest.skip("needs tesseract")
+    here = Path(hivemind.__file__).resolve().parents[2] / "tests" / "fixtures" / "panels"
+    clock = shoplook.panel_text(cv2.imread(str(here / "wealth.png")))
+    assert "Wealth Clock" in clock and countdown_seconds(clock) == 59 * 60 + 54
+    assert "Treat Dispenser" in shoplook.panel_text(cv2.imread(str(here / "treat.png")))
+
+    class Out:
+        def __init__(self, text): self.stdout = text.encode()
+    crop = cv2.imread(str(here / "wealth.png"))
+    assert shoplook.panel_text(crop, run=lambda *a, **k: Out("E Use the Wealth Clock (146)")) == ""
+    assert shoplook.panel_text(crop, run=lambda *a, **k: Out("d a")) == ""
+
+
+def test_panel_text_in_place_reads_a_banner_the_box_finder_loses(monkeypatch):
+    """The Strawberry Dispenser's red banner on its red building: 64 visits
+    without its timer. Read at the panel's fixed place it gives both."""
+    import cv2
+    import numpy as np
+    from pathlib import Path
+    from hivemind.act import errands
+    if shutil.which("tesseract") is None:
+        pytest.skip("needs tesseract")
+    strip = cv2.imread(str(Path(hivemind.__file__).resolve().parents[2] / "tests" / "fixtures" / "panels"
+                           / "strawberry_missed.png"))
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[0:strip.shape[0], 700:700 + strip.shape[1]] = strip
+    said = shoplook.panel_text_in_place(frame)
+    assert said.lower().startswith("use the strawberry")
+    assert errands.countdown_seconds(said) == 3 * 3600 + 59 * 60 + 55
+    # no panel, a frame too small, no frame
+    assert shoplook.panel_text_in_place(np.zeros((1080, 1920, 3), np.uint8)) == ""
+    assert shoplook.panel_text_in_place(np.zeros((50, 50, 3), np.uint8)) == ""
+    assert shoplook.panel_text_in_place(None) == ""
+    # scenery that reads as words is no prompt
+    monkeypatch.setattr(shoplook, "panel_text", lambda crop, run=None: "NE KES dMION mmm")
+    assert shoplook.panel_text_in_place(frame) == ""
+
+
+def test_run_farm_reads_the_panel_itself_when_the_model_gives_nothing():
+    """Run 1302: the model timed out and three machines read 'no panel'."""
+    from pathlib import Path
+    src = (Path(hivemind.__file__).resolve().parents[2] / "scripts" / "run_farm.py").read_text(
+        encoding="utf-8")
+    body = src[src.index("answer = model.ask(buf.tobytes(), TRANSCRIBE"):
+               src.index("def _learn_prompt(")]
+    assert "not text.strip()" in body and "shoplook_mod.panel_text(crop)" in body
+
+
+def test_panel_text_keeps_a_count_that_is_no_timer_and_mends_a_timer_colon():
+    """The Free Ant Pass Dispenser, 13 Dec: full ("10 or More") read as no
+    panel, and "(1:59:56)" came back "(1.59:56)"."""
+    import cv2
+    from pathlib import Path
+    from hivemind.act.errands import countdown_seconds
+    if shutil.which("tesseract") is None:
+        pytest.skip("needs tesseract")
+    here = Path(hivemind.__file__).resolve().parents[2] / "tests" / "fixtures" / "panels"
+    full = shoplook.panel_text(cv2.imread(str(here / "ant_full.png")))
+    assert "you already have 10 or more ant passes" in full.lower()
+    timer = shoplook.panel_text(cv2.imread(str(here / "ant_timer.png")))
+    assert "Ant Pass" in timer and countdown_seconds(timer) == 3600 + 59 * 60 + 56
+    # a colon LOST in a timer is still refused
+    lost = lambda *a, **k: type("R", (), {"stdout": b"Use the Wealth Clock (146)"})()
+    assert shoplook.panel_text(cv2.imread(str(here / "wealth.png")), run=lost) == ""
+
+
+def test_a_booster_timer_with_its_colon_lost_is_mended():
+    """38 field booster panels read '(4456)' and were dropped; each was 44:5x."""
+    import cv2
+    from pathlib import Path
+    from hivemind.act.errands import countdown_seconds
+    if shutil.which("tesseract") is None:
+        pytest.skip("needs tesseract")
+    here = Path(hivemind.__file__).resolve().parents[2] / "tests" / "fixtures" / "panels"
+    said = shoplook.panel_text(cv2.imread(str(here / "blue_booster_nocolon.png")))
+    assert "Booster" in said and countdown_seconds(said) == 44 * 60 + 56
+    fake = lambda text: (lambda *a, **k: type("R", (), {"stdout": text.encode()})())
+    crop = cv2.imread(str(here / "wealth.png"))
+    assert shoplook.panel_text(crop, run=fake("Use the Field Booster (4499)")) == ""   # 99 s: no

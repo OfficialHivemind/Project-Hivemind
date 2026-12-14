@@ -31,7 +31,8 @@ def test_rolled_away_it_is_gone(tmp_path):
     assert _bonus(tmp_path, {"bees": {"bubble": 14}}) == 1.0       # no star read, no Hasty
 
 
-def test_without_stars_a_counted_hasty_or_no_read_keeps_it(tmp_path):
+def test_without_stars_a_counted_hasty_keeps_it_and_no_read_is_no_bonus(tmp_path):
     assert _bonus(tmp_path, {"bees": {"hasty": 1}}) == 1.15
-    assert _bonus(tmp_path, {}) == 1.15
-    assert beemenu.movespeed_bonus(tmp_path / "missing.json")[0] == 1.15
+    # a fresh install has no read: nobody's hive is assumed to hold a gifted Hasty
+    assert _bonus(tmp_path, {}) == 1.0
+    assert beemenu.movespeed_bonus(tmp_path / "missing.json")[0] == 1.0

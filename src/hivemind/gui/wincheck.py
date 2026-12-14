@@ -8,7 +8,9 @@ until every check has passed once (the same `first-run-passed` marker as
 gui/firstrun and gui/app.first_run_check).
 
 LOOK ONLY: the checks read the PC and change nothing, and this window never
-starts the bot or Roblox. When everything passes it says so and the player
+starts the bot or Roblox. The three account questions under them (walking
+speed, bee count, Parachute or Glider: gui/firstrun.AccountBox) are settings
+the player types, saved like any other. When everything passes it says so and the player
 presses Start (F1) in the main window -- the button's own name in both
 layouts (gui/simple, panels/status, gui/shell).
 
@@ -28,7 +30,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from . import theme
-from .firstrun import Step
+from .firstrun import AccountBox, Step
 
 WINDOWS = os.name == "nt"
 
@@ -53,7 +55,7 @@ class WinCheckWindow(QWidget):
 
     finished = Signal(object)          # the checks, from the worker thread
 
-    def __init__(self, marker: Path | None = None, doctor_run=None):
+    def __init__(self, marker: Path | None = None, doctor_run=None, settings=None):
         super().__init__()
         from ..datapaths import config_dir
         self.marker = marker or config_dir() / "first-run-passed"
@@ -63,7 +65,7 @@ class WinCheckWindow(QWidget):
         self.setWindowTitle("Set up Hivemind")
         self.setObjectName("WinCheck")
         self.setStyleSheet(theme.SHELL + f"QWidget#WinCheck {{ background: {theme.S_BG}; }}")
-        self.resize(780, 620)
+        self.resize(780, 860)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 22, 26, 22)
         outer.setSpacing(12)
@@ -84,6 +86,9 @@ class WinCheckWindow(QWidget):
         self.finished.connect(self.show_checks)     # queued: back on the GUI thread
         self._busy = False
         outer.addWidget(self.step)
+        # the same account questions as Linux's first run (gui/firstrun)
+        self.account = AccountBox(settings)
+        outer.addWidget(self.account)
 
         self._rows = QWidget()
         self._rows.setObjectName("WinCheckRows")

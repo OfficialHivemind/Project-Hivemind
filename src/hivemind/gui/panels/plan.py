@@ -384,7 +384,19 @@ class PlanPanel(QScrollArea):
                    "next": [], "goal": {}, "proof": []}
             kept = {}
         self.status = got
-        self.lines["NOW"].setText(got["now"] or "Not started yet. Press Start (F1).")
+        now = got["now"]
+        if not now:
+            # A FIRST RUN HAS WRITTEN NOTHING YET: say it is running, not "Not
+            # started" (seen 2026-12-10 on a new user's window, the bar below
+            # reading "Running farming").
+            try:
+                from ..launcher import BotProcess
+                live = BotProcess().watchdog_pid() is not None
+            except Exception:
+                live = False
+            now = ("Playing. It says more after its first trip." if live
+                   else "Not started yet. Press Start (F1).")
+        self.lines["NOW"].setText(now)
         self.lines["WHY"].setText(got["why"] or "It says why after its first trip.")
         goal = got.get("goal") or {}
         aim = goal.get("label") or ""

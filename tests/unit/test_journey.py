@@ -1118,13 +1118,39 @@ def test_one_ramp_reading_is_not_trusted():
 
 def test_two_ramp_readings_are_averaged_and_rounded_up():
     # 08:28 and 08:50 on one pad: 3.2 and 2.8 -> 3, not "4 and 3 disagree"
-    runner = LearningRunner({"out": WALK}, learned=4)
+    runner = LearningRunner({"out": WALK}, learned=3.2)
     j, _ = _journey(runner, Panel(""), hive_slot=1, slot_trusted=False)
     j.go("pumpkin", ["out"])
-    runner.learned = 2
+    runner.learned = 2.8
     j.go("pumpkin", ["out"])
 
     assert j.slot_trusted is True and runner.hive_slot == 3
+    assert runner.hive_slot_near == 3
+
+
+def test_two_ramp_readings_far_apart_wait_for_a_third():
+    # 2026-12-11, one pad (3) on three nights: [3.1, 4.4], [3.3, 4.2], [3.8, 2.4]
+    for first, second, third in ((3.1, 4.4, 3.3), (3.3, 4.2, 3.4), (3.8, 2.4, 3.3)):
+        runner = LearningRunner({"out": WALK}, learned=first)
+        j, _ = _journey(runner, Panel(""), hive_slot=1, slot_trusted=False)
+        j.go("pumpkin", ["out"])
+        runner.learned = second
+        j.go("pumpkin", ["out"])
+        assert j.slot_trusted is False, "a late wall's reading was averaged in"
+        runner.learned = third
+        j.go("pumpkin", ["out"])
+        assert j.slot_trusted is True and runner.hive_slot_near == 3
+
+
+def test_readings_a_little_high_name_the_nearest_pad_for_legs_from_the_ramp():
+    # [3.3, 3.4] rounds UP to 4 for the walk into the ramp's corner, and to
+    # 3 for a leg away from it (the honey dispenser's).
+    runner = LearningRunner({"out": WALK}, learned=3.3)
+    j, _ = _journey(runner, Panel(""), hive_slot=1, slot_trusted=False)
+    j.go("pumpkin", ["out"])
+    runner.learned = 3.4
+    j.go("pumpkin", ["out"])
+    assert runner.hive_slot == 4 and runner.hive_slot_near == 3
 
 
 def test_a_slot_measured_at_the_ramp_is_adopted_and_written_down():

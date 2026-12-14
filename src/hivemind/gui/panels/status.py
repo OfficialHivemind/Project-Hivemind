@@ -95,8 +95,16 @@ def _restyle(widget) -> None:
     widget.update()
 
 
+CHECK_TEXT = "Test my setup"
+CHECK_TIP = ("Open the game for about a minute and test that Hivemind can see "
+             "and control it: the picture's size, Honey and Pollen, one short "
+             "step. No farming. Each step says PASS or FAIL in the log.")
+
+
 class StatusBar(QFrame):
     start_clicked = Signal()
+    # "Test my setup" (act/checkgame): open the game once, no farming.
+    check_clicked = Signal()
     pause_clicked = Signal()
     stop_clicked = Signal()
     # True to take the controls, False to hand them back. One signal rather
@@ -169,6 +177,9 @@ class StatusBar(QFrame):
         self._start = QPushButton("Start  F1")
         self._start.setObjectName("Primary")
         self._start.clicked.connect(self.start_clicked)
+        self._check = QPushButton(CHECK_TEXT)
+        self._check.setToolTip(CHECK_TIP)
+        self._check.clicked.connect(self.check_clicked)
         self._pause = QPushButton("Pause  F2")
         self._pause.clicked.connect(self.pause_clicked)
         self._pause.setEnabled(False)
@@ -197,8 +208,8 @@ class StatusBar(QFrame):
             "can play (Settings › More settings, in Advanced mode).")
         self._stream.clicked.connect(self.stream_clicked)
         self._stream.setMinimumHeight(32)
-        for button in (self._start, self._pause, self._stop, self._handover,
-                       self._stream):
+        for button in (self._start, self._check, self._pause, self._stop,
+                       self._handover, self._stream):
             row.addWidget(button)
         # SIMPLE ⇄ ADVANCED, top right (a user request). The window
         # connects it and says which page is up (MainWindow.set_mode). The
@@ -283,6 +294,7 @@ class StatusBar(QFrame):
             self._start.setEnabled(not self._running)
             self._pause.setEnabled(self._running and self._connected)
             self._stop.setEnabled(self._running)
+        self._check.setEnabled(self._start.isEnabled())     # never beside a running bot
         self.controls_changed.emit()
 
     def set_connected(self, connected: bool) -> None:

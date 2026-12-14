@@ -77,6 +77,18 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     """
     if os.environ.get(SKIP_GUARD):
         return
+    # WINDOWS READS TEXT AS cp1252 UNLESS PYTHON IS IN UTF-8 MODE, and the
+    # installed app always is (installer/hivemind.iss `-X utf8`, gui/launcher
+    # UTF8_ENV). MEASURED 2026-12-10 on Windows 11, Python 3.14: a plain run
+    # failed 16 tests that read run_farm.py, ROADMAP.md, shell.py or
+    # stickbug.yaml with a bare read_text() (UnicodeDecodeError, or a dash
+    # that no longer matched); with -X utf8 all 16 passed. So the suite runs
+    # the way the app does, and says how.
+    if os.name == "nt" and not sys.flags.utf8_mode:
+        raise pytest.UsageError(
+            "on Windows run the tests in UTF-8 mode, as the installed app "
+            "runs: python -X utf8 -m pytest ... (or set PYTHONUTF8=1). "
+            f"Set {SKIP_GUARD}=1 to override.")
     state = memory.read()
     if state.total_gb == 0.0:            # unreadable /proc; not our business
         return

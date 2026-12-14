@@ -90,19 +90,24 @@ def test_the_counters_are_lifetime_and_seeded_from_the_tries():
 
 def test_the_counters_stay_light():
     """Telegram /report reads them in a long-lived process: no numpy, no cv2."""
+    import os
     import subprocess
     import sys
+    # Windows needs these three to start Python and to find the home folder
+    # (datapaths asks Path.home() at import); absent elsewhere, so nothing added.
+    keep = {k: os.environ[k] for k in ("SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA")
+            if k in os.environ}
     got = subprocess.run([sys.executable, "-c", "import sys; import hivemind.act.vichunt; "
                           "print('cv2' in sys.modules or 'numpy' in sys.modules)"],
                          capture_output=True, text=True, timeout=60,
-                         env={"PYTHONPATH": str(ROOT / "src")})
+                         env={**keep, "PYTHONPATH": str(ROOT / "src")})
     assert got.stdout.strip() == "False", got.stderr
 
 
 def test_summary_of_reads_the_files(tmp_path):
     vicious.save(tmp_path / "vicious.json", vicious.record({}, "absent", 1.0, spiked=True))
     hop.save(tmp_path / "hop.json", hop.arrived({}, "x")[0])
-    assert "1 hunts" in vichunt.summary_of(tmp_path) and "joined: 1 " in vichunt.summary_of(tmp_path)
+    assert "1 hunts" in vichunt.summary_of(tmp_path) and "joined: 1" in vichunt.summary_of(tmp_path)
     assert vichunt.summary_of(tmp_path / "none") == ""
 
 

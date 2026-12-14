@@ -94,14 +94,15 @@ def show_first_run(window, fresh_install: bool, marker: Path | None = None,
         from . import wincheck
         if not wincheck.wanted(marker, windows=True, autostart=autostart):
             return None
-        check = wincheck.WinCheckWindow(marker=marker, doctor_run=run)
+        check = wincheck.WinCheckWindow(marker=marker, doctor_run=run,
+                                        settings=getattr(window, "settings", None))
         check.show()
         check.raise_()
         check.check_soon()
         return check
     try:
-        from ..world.settings import Settings
-        compositor = str(Settings().get("platform.compositor", "hyprland"))
+        from ..cli.doctor import compositor_setting
+        compositor = compositor_setting()
     except Exception:
         compositor = "hyprland"
     if not firstrun.wanted(compositor, fresh_install, marker):

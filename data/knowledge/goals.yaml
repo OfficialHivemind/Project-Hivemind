@@ -88,17 +88,11 @@ source: >
 # the Cobalt Guard (~230 h) come before slot 42 (2.38B, +1.75%, ~1,360 h). The
 # Crimson Guard is mostly +100k capacity for a blue hive, so after the mask.
 # No Bronze Star Amulet: the plan assumes a Silver Star Amulet.
+# SHIPPED AS THE NEXT HIVE SLOT ONLY: the gear list above was one account's
+# own request, wrong advice for anyone else. brain/progression reads where
+# the account is and supplies the gear goals after this; a player's own list
+# is the `goals.order` setting.
 default_order:
-  - porcelain_dipper
-  - porcelain_port_o_hive
-  - honey_mask
-  - bubble_mask
-  - honeycomb_belt
-  - cobalt_guard
-  - hive_slot<=42
-  - diamond_mask
-  - crimson_guard
-  - hive_slot<=45
   - hive_slot
 
 # SUGGESTED ORDERS: named lists the Goals tab may OFFER, never applied by

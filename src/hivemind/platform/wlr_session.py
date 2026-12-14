@@ -45,11 +45,21 @@ FULLSCREEN = 3            # zwlr_foreign_toplevel_handle_v1.state.fullscreen
 # windowed and letterboxed, and every measured box assumes 1920x1080. labwc
 # has only a toggle, so fullscreen_focused() then SETS it (idempotent) over
 # foreign-toplevel, in case the game asked for fullscreen itself.
+# THE SERVERS WINDOW IS THE RIGHT HALF, as the nested Hyprland tiles it: every
+# box in act/join (PANEL_X, DRAWER_HEADER) was measured there. MEASURED live
+# 2026-12-10: fullscreen, Roblox lays the page out wide and shows no private
+# servers at all ("no private-server Join button in the drawer").
+DRAWER_TITLE = "Servers"
 RC_XML = """\
 <?xml version="1.0"?>
 <labwc_config>
   <windowRules>
     <windowRule identifier="{app_id}"><action name="ToggleFullscreen"/></windowRule>
+    <windowRule identifier="{app_id}" title="{drawer}">
+      <action name="ToggleFullscreen"/>
+      <action name="ResizeTo" width="960" height="1080"/>
+      <action name="MoveTo" x="960" y="0"/>
+    </windowRule>
   </windowRules>
 </labwc_config>
 """
@@ -151,7 +161,8 @@ class Control:
 
     def set_fullscreen(self, app_id: str, on: bool) -> int:
         """Fullscreen (or not) every window of `app_id`; how many."""
-        hit = [w for w in self.open_windows() if w["app_id"].lower() == app_id.lower()]
+        hit = [w for w in self.open_windows() if w["app_id"].lower() == app_id.lower()
+               and w["title"] != DRAWER_TITLE]
         for w in hit:
             w["handle"].set_fullscreen(None) if on else w["handle"].unset_fullscreen()
         self.display.roundtrip()
@@ -224,7 +235,8 @@ class WlrSession:
         killed += kill_marked(str(Session().config_path), "hyprland")
         if killed:
             time.sleep(3.0)          # let its clients notice and exit
-        return killed
+        from .gameguard import end_orphans
+        return killed + end_orphans()
 
     def _env(self, lib: str | None) -> dict:
         env = {**os.environ, "XDG_RUNTIME_DIR": str(self.runtime),
@@ -249,7 +261,7 @@ class WlrSession:
                                f"to a labwc binary (tools/universal/fetch_compositor.sh)")
         binary, lib = found
         self.config_path.mkdir(parents=True, exist_ok=True)
-        (self.config_path / "rc.xml").write_text(RC_XML.format(app_id=self.game_id))
+        (self.config_path / "rc.xml").write_text(RC_XML.format(app_id=self.game_id, drawer=DRAWER_TITLE))
         mark = self.config_path / "socket"
         mark.unlink(missing_ok=True)
         # labwc runs this once its socket listens: the socket's name, written

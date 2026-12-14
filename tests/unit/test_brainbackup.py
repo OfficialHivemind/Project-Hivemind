@@ -32,7 +32,7 @@ def test_copies_the_brain_only(tmp_path):
     line = bb.maybe_backup(var, data, tmp_path / "bk")
     assert line.startswith("backup: 4 brain files")
     (copy,) = (tmp_path / "bk").iterdir()
-    got = {str(p.relative_to(copy)) for p in copy.rglob("*") if p.is_file()}
+    got = {p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file()}
     assert got == {"var/skill_stats.json", "var/trips.jsonl",
                    "var/fieldsense/live-0001.npz", "data/knowledge/learned.yaml"}
 

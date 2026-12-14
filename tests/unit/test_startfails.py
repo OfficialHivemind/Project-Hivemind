@@ -124,7 +124,7 @@ def test_run_farm_answers_a_disconnect_before_the_rejoin():
     import hivemind
     src = (Path(hivemind.__file__).resolve().parents[2] / "scripts" / "run_farm.py").read_text(
         encoding="utf-8")
-    start = src[src.index("startfails.loss_wait_s(loss"):src.index("ready = bootstrap.start(")]
+    start = src[src.index("startfails.loss_wait_s(loss"):src.index("bootstrap.start(")]
     assert "startfails.online()" in start and "return 0" in start
     lost = src[src.index("def stop_for_loss"):src.index("WINDOWS (RL6): the client writes")]
     assert "startfails.save(LOSS_FILE" in lost and "client.end_kind()" in lost
@@ -158,7 +158,7 @@ def test_another_device_stops_the_bot_and_it_does_not_rejoin():
     said = "your account joined Roblox on another device -- the bot stops; start it again when you're done"
     lost = src[src.index("next_after_loss = {"):src.index("def stop_for_loss")]
     assert '"elsewhere": "' + said[:40] in lost
-    start = src[src.index("loss = startfails.load(LOSS_FILE)"):src.index("ready = bootstrap.start(")]
+    start = src[src.index("loss = startfails.load(LOSS_FILE)"):src.index("bootstrap.start(")]
     gate = start[start.index('loss.get("kind") == "elsewhere"'):]
     assert gate.index("return GAME_GUARD_EXIT") < gate.index("startfails.loss_wait_s(")
     failed = src[src.index('print(f"  FAILED: {ready.reason}")'):]

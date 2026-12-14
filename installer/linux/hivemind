@@ -5,6 +5,7 @@
 #
 #   hivemind              the window (shows the first-run check until it passes)
 #   hivemind doctor       every requirement, with the fix for this distro
+#   hivemind check-game   open the game once: can it be seen and controlled?
 #   hivemind demo         the window with recorded demo data, no game
 #   hivemind bundle       the debug zip to send with a report (scripts/debug_bundle)
 #   hivemind uninstall [--purge]
@@ -17,6 +18,7 @@ CONFIG="$HOME/.config/hivemind"
 case "${1:-}" in -h|--help|help)
     echo "hivemind              open Hivemind"
     echo "hivemind doctor       check this PC and say how to fix what is missing"
+    echo "hivemind check-game   open the game for a minute and test your setup (no farming)"
     echo "hivemind demo         try the window with made-up data (no game needed)"
     echo "hivemind bundle       make a file to send when you report a problem"
     echo "hivemind uninstall    remove Hivemind, keep your settings and what it learned"
@@ -90,6 +92,7 @@ fi
 cd "$APP"
 case "${1:-}" in
     doctor) exec "$PY" -m hivemind.cli.main doctor ;;
+    check-game) exec "$PY" -m hivemind.cli.main check-game ;;
     demo)   exec "$PY" -m hivemind.gui --demo --loop ;;
     bundle) exec "$PY" scripts/debug_bundle.py "${@:2}" ;;
     "") exec "$PY" -m hivemind.gui --first-run-check ;;

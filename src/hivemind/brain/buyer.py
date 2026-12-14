@@ -530,7 +530,11 @@ def from_files(plan, var_root, *, honey: int | None = None, settings=None) -> Sh
         body = json.loads((Path(var_root) / "bees.json").read_text())
     except (OSError, ValueError):
         body = {}
-    if isinstance(body, dict) and body.get("bees") and body.get("verified"):
+    # THE GUIDE IS FOR A BLUE HIVE: a hive set red or white is not judged by
+    # it, so no Royal Jelly is bought for rolls the bot then skips
+    from .progression import hive_colour
+    if (isinstance(body, dict) and body.get("bees") and body.get("verified")
+            and hive_colour(settings) not in ("red", "white")):
         try:
             know = Path(data("knowledge"))
             load = lambda name: yaml.safe_load((know / name).read_text()) or {}  # noqa: E731

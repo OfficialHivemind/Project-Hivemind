@@ -22,8 +22,8 @@ file-sharing sites or in video comments are not ours, even if they use the
 name.
 
 **Which systems does it run on?**
-Linux and Windows. macOS is planned for later. On Linux it needs a Wayland
-desktop, Hyprland 0.56 or newer and Sober (the Roblox app for Linux); the
+Linux and Windows. macOS is planned for later. On Linux it needs
+labwc and Sober (the Roblox app for Linux), on any desktop; the
 `hivemind doctor` command checks all of it. On Windows it needs Roblox from
 roblox.com (not the Microsoft Store). The details are in
 [`TESTING.md`](TESTING.md#before-you-start).

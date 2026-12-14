@@ -51,7 +51,6 @@ which = shutil.which
 run_cmd = subprocess.run
 import_module = importlib.import_module
 OS_RELEASE = Path("/etc/os-release")
-HYPRLAND_MIN = (0, 56)               # nested.lua; built and measured on 0.56.2
 
 INSTALL = {"arch": "sudo pacman -S --needed {}", "debian": "sudo apt install {}",
            "fedora": "sudo dnf install {}"}
@@ -80,8 +79,10 @@ PACKAGES = {
 NIXOS = {      # configuration.nix lines; `sudo nixos-rebuild switch` after
     "hyprland": "programs.hyprland.enable = true;",
     "flatpak": "services.flatpak.enable = true;",
+    "labwc": "environment.systemPackages = [ pkgs.labwc ];",
     "input": 'users.users.<you>.extraGroups = [ "input" ];  (then log out and back in)',
 }
+SOBER_COOKIES = ".var/app/org.vinegarhq.Sober/data/sober/cookies"
 SOBER_INSTALL = ("flatpak remote-add --user --if-not-exists flathub "
                  "https://dl.flathub.org/repo/flathub.flatpakrepo && "
                  "flatpak install --user -y flathub org.vinegarhq.Sober")
@@ -115,13 +116,10 @@ def fix_for(key: str, family: str) -> str:
     if package:
         return INSTALL[family].format(package)
     if key == "hyprland" and family == "debian":
-        # Not "too old": this is also the fix when Hyprland is simply missing.
-        # labwc (platform.compositor) would avoid Hyprland, but it has not run
-        # the real game yet (ROADMAP RL1b step 2), so it is not offered here.
-        return ("Ubuntu, Mint and Debian do not have Hyprland 0.56 or newer yet, so "
-                "Hivemind is not ready for them yet. If you are comfortable in a "
-                "terminal: build it from https://wiki.hypr.land/Getting-Started/Installation/ "
-                "or install Nix and start Hivemind with `nix run .`")
+        # Only reached with Hyprland chosen by hand: "auto" picks labwc here.
+        return ("Ubuntu, Mint and Debian do not have Hyprland 0.56 or newer: set "
+                "Settings > Performance > Hidden game screen back to 'auto' and "
+                "run: sudo apt install labwc")
     return f"install {key} with your package manager"
 
 
@@ -159,15 +157,16 @@ def _output(argv: list[str]) -> str:
         return ""
 
 
-def hyprland_version(text: str) -> tuple[int, ...] | None:
-    match = re.search(r"Hyprland\s+v?(\d+)\.(\d+)(?:\.(\d+))?", text)
-    return tuple(int(g) for g in match.groups() if g is not None) if match else None
+from ..platform.current import HYPRLAND_MIN, hyprland_version  # noqa: E402,F401
 
 
 def compositor_setting() -> str:
-    """platform.compositor: "hyprland" (the default) or "labwc" (RL1b)."""
-    from ..world.settings import Settings
-    return str(Settings().get("platform.compositor", "hyprland"))
+    """"hyprland" or "labwc", as the bot itself would choose (platform/current)."""
+    from ..platform import current
+    return current.compositor()
+
+
+LABWC_MIN = (0, 7)
 
 
 def labwc_checks(family: str) -> list[Check]:
@@ -176,11 +175,47 @@ def labwc_checks(family: str) -> list[Check]:
     from ..platform.wlr_session import LABWC_ENV, find_labwc
     found = find_labwc()
     if found:
+        # 0.7.0 brought the ResizeTo action our Servers-window rule needs
+        # (labwc NEWS.md, read 2026-12-10); only 0.20.3 has run the game.
+        env = dict(os.environ, LD_LIBRARY_PATH=found[1]) if found[1] else None
+        try:
+            said = run_cmd([found[0], "--version"], capture_output=True, text=True,
+                           timeout=10, env=env)
+            version = re.search(r"labwc\s+(\d+)\.(\d+)", (said.stdout or "") + (said.stderr or ""))
+        except (OSError, subprocess.SubprocessError):
+            version = None
+        if version and (int(version[1]), int(version[2])) < LABWC_MIN:
+            return [Check("environment", "labwc (headless compositor)", FAIL,
+                          f"{found[0]} is {version[1]}.{version[2]}",
+                          "this labwc is too old (needs 0.7 or newer): update your "
+                          "distro, or point HIVEMIND_LABWC at a newer labwc", key="labwc")]
         return [Check("environment", "labwc (headless compositor)", OK, found[0])]
     fix = fix_for("labwc", family)
     return [Check("environment", "labwc (headless compositor)", FAIL, "not found",
-                  f"{fix}, or unpack one with tools/universal/fetch_compositor.sh DIR "
-                  f"and set {LABWC_ENV}=DIR/root/usr/bin/labwc", key="labwc")]
+                  f"{fix}  (or point {LABWC_ENV} at a labwc binary)", key="labwc")]
+
+
+def desktop_check() -> Check:
+    """THE GAME'S WINDOW IS SIZED BY KWIN ONLY (platform/session SIZE_SCRIPT,
+    run over qdbus6): the nested compositor's picture follows its window, and
+    every screen position is measured at 1920x1080. On another desktop nobody
+    sizes it and a start stops at its size gate (act/bootstrap.wrong_size).
+    Only KDE Plasma has run the bot."""
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    label = "KDE Plasma desktop (sizes the game's window)"
+    if "KDE" not in desktop.upper():
+        return Check("environment", label, WARN, desktop or "unknown",
+                     "only KDE Plasma (Wayland) is supported today. On this desktop "
+                     "nothing sizes the game's window to 1920x1080, and Start stops "
+                     "when it opens at another size. Log out and pick Plasma (Wayland) "
+                     "at the login screen", key="desktop")
+    from ..platform.session import kwin_qdbus
+    if not kwin_qdbus(which):
+        return Check("environment", label, FAIL, "qdbus6 (or qdbus-qt6) not found",
+                     "install qdbus6 (it is in your distro's Qt 6 tools package): "
+                     "Hivemind sizes the game's window to 1920x1080 through it",
+                     key="desktop")
+    return Check("environment", label, OK, desktop)
 
 
 def environment(family: str | None = None, compositor: str | None = None) -> list[Check]:
@@ -203,9 +238,10 @@ def environment(family: str | None = None, compositor: str | None = None) -> lis
     else:
         checks.append(Check("environment", "a Wayland desktop session", OK if wayland else FAIL,
                             session or "unknown",
-                            "" if wayland else "log out and pick the Wayland session at the "
-                            "login screen (Plasma (Wayland), GNOME, Hyprland, Sway...): the "
-                            "game's own Hyprland opens as a window of it, and cannot under X11"))
+                            "" if wayland else "log out and pick Plasma (Wayland) at the "
+                            "login screen: the game's own Hyprland opens as a window of "
+                            "it, and cannot under X11"))
+        checks.append(desktop_check())
 
     for name, label in (("pywayland", "Python: pywayland"), ("xkbcommon", "Python: xkbcommon"),
                         ("cv2", "Python: OpenCV"), ("numpy", "Python: numpy"),
@@ -256,6 +292,15 @@ def environment(family: str | None = None, compositor: str | None = None) -> lis
                                 "start Hivemind with the `hivemind` launcher (it adds "
                                 "~/.local/share/flatpak/exports/bin and "
                                 "/var/lib/flatpak/exports/bin)", key="sober-path"))
+        # MEASURED 2026-12-09: a Sober that was only ever launched (a throwaway
+        # HOME, stopped at its "Welcome to Sober" window) has no data/sober/cookies;
+        # the owner's logged-in one has it. Not seen: the state between Continue
+        # and the login, so this is a warning, not a failure.
+        if has and not (Path.home() / SOBER_COOKIES).exists():
+            checks.append(Check("environment", "Roblox login in Sober", WARN,
+                                "none found: Sober looks never opened or not logged in",
+                                "open Sober once from your app menu, press Continue and "
+                                "log in to Roblox, then close it", key="sober-login"))
 
     for name, label in (("pgrep", "pgrep"), ("setsid", "setsid")):
         checks.append(_binary(name, label, family, "pgrep" if name == "pgrep" else "util-linux"))
@@ -479,9 +524,9 @@ def state() -> list[Check]:
         checks.append(Check("state", "degradation evidence", OK,
                             evidence.summary()))
     else:
-        checks.append(Check("state", "degradation evidence", WARN,
-                            "no harvests recorded yet",
-                            "accumulates automatically once the bot farms"))
+        # nothing to fix on a new install: not a warning (a new user's doctor, 2026-12-10)
+        checks.append(Check("state", "degradation evidence", OK,
+                            "no harvests recorded yet (it fills in as the bot farms)"))
     return checks
 
 

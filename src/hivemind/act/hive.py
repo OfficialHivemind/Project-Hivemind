@@ -626,6 +626,63 @@ MAX_WALK_STEPS = 14
 # which is what the claim sweep's second pass needs.
 TAPS_PER_HALF_TURN = 4
 
+# THE HIVE ROW IS A RULER. MEASURED live 2026-12-10 (the owner's own server,
+# every other pad free, strafing along the row and timing each pad's prompt
+# as it comes up): the gaps alternate 1.015 s and 1.26 s, and ANY TWO IN A ROW
+# took 2.289, 2.272, 2.286 and 2.286 s -- two slots, 2 x ROW_SLOT_STUDS = 73.6
+# studs, so 32.2, 32.4, 32.2 and 32.2 studs a second against the 32.2 the
+# owner's setting and gifted Hasty Bee give. A new install has no bee menu
+# read (it needs the vision model), assumed 28, and every long walk overshot:
+# three errands missed on a new user's profile, none with the speed right.
+ROW_SPEED_RANGE = (20.0, 60.0)        # a walking speed outside this is no reading
+ROW_SPEED_AGREE = 0.04                # two readings further apart than this: none
+ROW_SPEED_HOLD = 4.5                  # seconds each way: three pads even at 28 studs a second
+
+
+def row_walkspeed(onsets) -> float | None:
+    """Studs a second from the times a pad's prompt came up while one key was
+    held along the hive row: every pair of onsets two pads apart is
+    2 x ROW_SLOT_STUDS. None with fewer than three, out of range, or apart."""
+    times = [float(t) for t in onsets]
+    speeds = [2 * ROW_SLOT_STUDS / (b - a) for a, b in zip(times, times[2:]) if b > a]
+    speeds = [v for v in speeds if ROW_SPEED_RANGE[0] <= v <= ROW_SPEED_RANGE[1]]
+    if not speeds or max(speeds) - min(speeds) > ROW_SPEED_AGREE * min(speeds):
+        return None
+    return sum(speeds) / len(speeds)
+
+
+def measure_walkspeed(vin, frames, panel_seen, *, hold: float = ROW_SPEED_HOLD,
+                      clock=time.monotonic, sleep=time.sleep) -> tuple[float | None, str]:
+    """(the walking speed in studs a second, what was seen) from the hive row,
+    standing on a pad: `a` for `hold`, `d` for twice that, `a` back. Presses
+    only `a` and `d`. None unless both ways gave a reading and they agree
+    (a speed buff that starts or ends in between spoils it)."""
+    def onsets(key: str, seconds: float) -> list[float]:
+        out, was, began = [], None, clock()
+        with vin.held(key):
+            while clock() - began < seconds:
+                try:
+                    frame = frames()
+                    here = frame is not None and bool(panel_seen(frame))
+                except Exception:
+                    here = False
+                if here and was is False:
+                    out.append(clock() - began)
+                was = here
+        sleep(0.4)
+        return out
+
+    left = row_walkspeed(onsets("a", hold))
+    right = row_walkspeed(onsets("d", 2 * hold))
+    onsets("a", hold)                                   # back to where it began
+    if left is None or right is None:
+        return None, (f"no reading (left {left and round(left, 1)}, right "
+                      f"{right and round(right, 1)}): fewer than three pads showed a prompt")
+    if abs(left - right) > ROW_SPEED_AGREE * min(left, right):
+        return None, f"the two ways disagree ({left:.1f} and {right:.1f} studs/s)"
+    return (left + right) / 2, f"{left:.1f} going left, {right:.1f} going right"
+
+
 CLAIM_CONFIRM_POLLS = 10
 CLAIM_CONFIRM_INTERVAL = 0.5
 
@@ -637,7 +694,7 @@ def sweep_and_claim(vin, frames, read_text, *, bearing_hint=None,
                     claim_key: str = CLAIM_KEY, claim_if_empty: bool = True,
                     start_taps: int = 0, box_legs: int = 0,
                     row_slots: int = 0, row_step_seconds: float = 1.0,
-                    row_live: bool = True, panel_seen=None,
+                    row_live: bool = True, panel_seen=None, before_claim=None,
                     sleep=time.sleep, clock=time.monotonic,
                     on_note=None) -> ClaimResult:
     """Find an unclaimed hive pad, walk to it, and claim it.
@@ -769,6 +826,7 @@ def sweep_and_claim(vin, frames, read_text, *, bearing_hint=None,
         # way. It is bounded, it presses only movement and the camera, and it
         # runs only when the first pass has already failed.
         last_text = [""]
+        asked = [False]            # `before_claim` runs once a sweep
 
         def act_on(text, tag: str, step: int) -> bool:
             """Note one panel read and act on it: True once the claim is
@@ -790,6 +848,26 @@ def sweep_and_claim(vin, frames, read_text, *, bearing_hint=None,
             if state is SlotState.EMPTY and not claim_if_empty:
                 note(f"{tag}step {step}: an unclaimed pad, walking past it")
                 return False
+            if state is SlotState.EMPTY and before_claim is not None and not asked[0]:
+                # ONCE, ON THE FIRST FREE PAD AND BEFORE IT IS OURS: the row's
+                # other pads show 'Claim Hive' only to a player with no hive
+                # (live 2026-12-10: measured after the claim, no pad but ours
+                # showed a prompt). `before_claim` walks the row and comes
+                # back; the pad is found again by its panel before the E.
+                asked[0] = True
+                before_claim()
+                again = grab()
+                text = read_text(again) if again is not None else None
+                if not text or _state_of(text) is not SlotState.EMPTY:
+                    hiverow.find_along_row(
+                        vin, grab, seen,
+                        walkspeed=ROW_SLOT_STUDS / max(1e-6, row_step_seconds),
+                        holds=(("a", "left", 2.0), ("d", "right", 4.0)),
+                        tries=ROW_OVERRUN_TRIES, sleep=sleep, clock=clock)
+                    again = grab()
+                    text = read_text(again) if again is not None else None
+                    if not text or _state_of(text) is not SlotState.EMPTY:
+                        return False
             if state is SlotState.EMPTY:
                 if vin.tap(claim_key) is False:
                     # HELD BACK BY THE OWNER'S PAUSE (brain/controls
@@ -830,8 +908,34 @@ def sweep_and_claim(vin, frames, read_text, *, bearing_hint=None,
         def one_pass(budget: int, tag: str, key: str = "w",
                      seconds: float = walk_step_seconds, first: int = 1):
             for step in range(first, first + budget):
-                with vin.held(key):
-                    sleep(seconds)
+                # A TIMED STEP WALKS OVER THE PAD. MEASURED live 2026-12-10 (a
+                # new user's profile, two joins, a picture a second): step 2
+                # crossed the free pad with 'Claim Hive' showing and ended
+                # against the honeycomb wall behind it, where no panel shows;
+                # 14 steps there, 28 back through a flower field, "no hive
+                # claimed". The same step ends ON the pad when the character
+                # is slower (haste and bear morphs change by the minute). So
+                # the hold ends when a panel comes up that was not there
+                # (`panel_seen`, 2.2 ms a frame); the words are read below.
+                # Released on sight alone it had already slid off the pad (the
+                # second live try, same day): so the row's own closed loop,
+                # which steps the overrun back (hiverow.find_along_row).
+                if panel_seen is None:
+                    with vin.held(key):
+                        sleep(seconds)
+                else:
+                    gone = [False]
+
+                    def edge(frame) -> bool:
+                        here = bool(panel_seen(frame))
+                        gone[0] = gone[0] or not here
+                        return gone[0] and here
+
+                    hiverow.find_along_row(
+                        vin, grab, edge,
+                        walkspeed=ROW_SLOT_STUDS / max(1e-6, row_step_seconds),
+                        holds=((key, (tag.strip() or "ahead"), seconds),),
+                        tries=ROW_OVERRUN_TRIES, sleep=sleep, clock=clock)
                 sleep(0.4)
                 frame = grab()
                 if frame is None:
@@ -1037,7 +1141,11 @@ CLAIM_HISTORY_KEEP = 20
 # no panel ends a side: 2.5 walks past one pad that shows nothing (a taken
 # pad whose owner is away, ASSUMED to show no prompt) and stops a side that
 # ran off the row's end before it reaches the pads' far side.
-CLAIM_ROW_LIVE = False
+# LIVE since 2026-12-10: a new user's profile joined a public server four
+# times; without the row, "no hive claimed" (the pad ahead showed no panel);
+# with it, three of three: "row left pad 1 after 1.2s, pad 2 after 1.1s,
+# panel says 'claim hive'", claimed.
+CLAIM_ROW_LIVE = True
 ROW_AT_STEP = 2
 ROW_SLOT_STUDS = 9.2 * 4.0
 CLAIM_ROW_SLOTS = 3
@@ -1083,6 +1191,20 @@ def claim_retry_would(start_taps: int, box_legs: int) -> str:
 # a Wealth Clock streak reset, did not either. run_farm waits
 # platform/startfails.backoff_s(misses) after a miss before handing back to
 # the watchdog, and says it on Telegram once a streak.
+# AND AFTER THIS MANY IN A ROW THE BOT STOPS (run_farm): on a public or shared
+# server every pad near spawn can be taken, and each rejoin is another miss.
+# One more than the streak that is told (platform/startfails.ALERT_AT, 2).
+# NEVER ON THEIR OWN PRIVATE SERVER: that join keeps the backoff alone, as
+# before (the twelve misses of runs 1189-1200 were on one).
+CLAIM_STOP_MISSES = 3
+NO_FREE_HIVE = "could not find a free hive: try a private server, or start again"
+
+
+def claim_stops(misses: int, own_server: bool) -> bool:
+    """Whether a claim that missed `misses` joins in a row stops the bot."""
+    return not own_server and misses >= CLAIM_STOP_MISSES
+
+
 def misses_in_a_row(history, now: float, gap_s: float) -> int:
     """The claims that missed in a row at the end of `history` (newest last),
     each within `gap_s` of the one after it and the newest within `gap_s` of

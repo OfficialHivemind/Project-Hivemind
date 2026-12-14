@@ -113,3 +113,14 @@ def test_a_field_whose_runs_found_nothing_is_priced_and_ranked_by_what_they_foun
     pick, _ = bugrun.choose(book, log, On(), now=1e10, usable=two, plan=lambda f: 60.0,
                             quest={"werewolf": 2, "scorpion": 2})
     assert pick.field == "rose"
+
+
+def test_the_players_respawn_bonus_brings_every_mob_back_sooner():
+    import pytest
+    from hivemind.act import bugrun
+    book = bugrun.Book(mobs={"ladybug": bugrun.Mob(slug="ladybug", name="Ladybug",
+                                                   respawn_seconds=330.0)})
+    assert bugrun.with_respawn_bonus(book, 0) is book
+    assert bugrun.with_respawn_bonus(book, "junk") is book
+    assert bugrun.with_respawn_bonus(book, 15).mobs["ladybug"].respawn_seconds == pytest.approx(330.0 * 0.85)
+    assert bugrun.with_respawn_bonus(book, 500).mobs["ladybug"].respawn_seconds == pytest.approx(33.0)

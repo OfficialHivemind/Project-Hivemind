@@ -83,6 +83,23 @@ from ..vision import screenstate as ss
 # convert full backpack". It is a DWELL, not a measurement of this account's
 # hive, which is why the loop watches the counter fall rather than trusting it.
 CONVERT_SECONDS = 100.0
+# THE CEILING WAS SIZED FOR A FAST HIVE. A small or slow hive can still be
+# converting at 100 s; walking off the pad then stops the convert and takes
+# the rest of the pollen back out. So the dwell does not end at the ceiling
+# while the pollen reading fell within the last CONVERT_FALLING_SECONDS; it
+# goes on until the reading stops falling, or the hard cap.
+CONVERT_FALLING_SECONDS = 10.0
+CONVERT_CAP_SECONDS = 900.0
+
+
+def dwell_over(elapsed: float, ceiling: float, since_fall: float | None,
+               window: float = CONVERT_FALLING_SECONDS,
+               cap: float = CONVERT_CAP_SECONDS) -> bool:
+    """Is the convert dwell out of time? `since_fall` is how long ago the
+    pollen reading last fell (None: it never did)."""
+    if elapsed < ceiling:
+        return False
+    return elapsed >= cap or since_fall is None or since_fall > window
 
 # FARM_SECONDS=420, BeeTuxMacro config.sh:64, "Set maximum seconds you can
 # farm". config.sh:56-62 documents BACKPACK_DETECTION_MODE=1 as "backpack
@@ -2767,13 +2784,18 @@ class FarmLoop:
         self.convert_trail = trail = []
         self._dwells += 1
         empties = 0                       # empty reads running (LEAVE_EMPTY_POLLS)
+        # the lowest pollen reading so far and when it was set (`dwell_over`)
+        low = pollen_before.value if pollen_before.ok else None
+        low_bar = getattr(pollen_before, "bar_fill", None)
+        fell_at = None
 
         while True:
             if self._stopped():
                 cycle.convert_note = "stop requested during the convert dwell"
                 return honey_start
             elapsed = self.clock() - started
-            if elapsed >= self.convert_seconds:
+            if dwell_over(elapsed, self.convert_seconds,
+                          None if fell_at is None else self.clock() - fell_at):
                 # THE BAG IS WHAT AN ERRAND NEEDS, AND IT IS MEASURED. The
                 # ceiling used to end every convert unconfirmed, and with the
                 # start unreadable (BASELINE_READS) that was all of them. A
@@ -2786,7 +2808,7 @@ class FarmLoop:
                     cycle.convert_note = (
                         f"converted — the backpack emptied "
                         f"{emptied_at - started:.0f}s after the press and still "
-                        f"read empty at the {self.convert_seconds:.0f}s "
+                        f"read empty at the {elapsed:.0f}s "
                         f"ceiling; the honey counter "
                         + (f"last read {honey_seen:,} and "
                            if honey_seen is not None else "")
@@ -2796,13 +2818,13 @@ class FarmLoop:
                         + ", so how much it credited is not measured")
                     return honey_start
                 cycle.convert_note = (
-                    f"the {self.convert_seconds:.0f}s convert dwell elapsed"
+                    f"the {elapsed:.0f}s convert dwell elapsed"
                     + (" with the backpack refilled after emptying — whether "
                        "it all credited is unknown"
                        if emptied_at is not None else
                        " without the pollen counter ever falling")
                     if (flat_reads or moved) else
-                    f"the {self.convert_seconds:.0f}s convert dwell elapsed "
+                    f"the {elapsed:.0f}s convert dwell elapsed "
                     "without a single readable pollen counter, so whether it "
                     "converted is unknown")
                 return honey_start
@@ -2817,6 +2839,16 @@ class FarmLoop:
                               else None))
             except Exception:
                 pass
+            if reading.ok and (low is None or reading.value < low):
+                fell_at = self.clock() if low is not None else fell_at
+                low = reading.value
+            elif (not reading.ok and reading.bar_fill is not None
+                  and (low_bar is None or reading.bar_fill < low_bar - BAR_MOVED)):
+                # ponytail: the bar must drop BAR_MOVED (5%) inside the window to
+                # count; a hive slower than that on an unreadable counter still
+                # ends at the ceiling. Lower it with a measured slow convert.
+                fell_at = self.clock() if low_bar is not None else fell_at
+                low_bar = reading.bar_fill
             if reading.ok:
                 bag_empty = reading.value == 0
             elif reading.bar_fill is not None:

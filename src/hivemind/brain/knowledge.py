@@ -215,6 +215,25 @@ def account() -> dict:
     return _load_account(str(account_path()))
 
 
+def told_bees() -> int:
+    """The player's own answer to "How many bees do you have?" (setting
+    hive.bees), 0 = not sure. Re-read when the settings file changes."""
+    try:
+        from ..world.settings import CONFIG
+        return _told_bees(str(CONFIG), CONFIG.stat().st_mtime_ns)
+    except OSError:
+        return 0
+
+
+@lru_cache(maxsize=1)
+def _told_bees(path: str, _stamp: int) -> int:
+    from ..world.settings import Settings
+    try:
+        return max(0, Settings(path).int("hive.bees"))
+    except Exception:
+        return 0
+
+
 def standing():
     """The account as a `brain.progress.Standing`, so the ladder does not have
     to be handed literals every time it is asked a question."""
@@ -228,6 +247,8 @@ def standing():
     bees = hive.get("bees")
     if not isinstance(bees, int):
         bees = hive.get("bees_proved_by_measurement")
+    # AND THE PLAYER'S OWN COUNT (hive.bees): whichever is more, a hive only grows
+    bees = max(bees if isinstance(bees, int) else 0, told_bees()) or bees
     return Standing(honey=None,
                     bees=int(bees) if isinstance(bees, int) else None,
                     tool=tools.get("holding"),

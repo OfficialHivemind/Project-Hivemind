@@ -30,7 +30,8 @@ def test_key_is_made_once_and_private(tmp_path):
     path = tmp_path / "phone_remote.env"
     k = pr.key(path)
     assert len(k) >= 20 and pr.key(path) == k
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name != "nt":      # Windows has no mode bits (0o666 for any writable file)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_server_needs_the_key(tmp_path, monkeypatch):

@@ -236,6 +236,39 @@ def test_launch_is_detached_and_remembers_who_was_there(env):
     assert proc.pid == LAUNCHER_PID and env.session.before == {HIS_PID}
 
 
+# ---- what a launch has produced, and a Roblox with no window ------------------------
+def test_launch_state_tells_starting_updating_and_nothing(env):
+    s = env.session
+    s.launch_game(None)
+    assert s.launch_state() == "nothing"            # the fake launcher exited, his Roblox is not ours
+    env.ps.procs[700] = ("RobloxPlayerInstaller.exe", 1001.0)
+    assert s.launch_state() == "updating"
+    env.ps.procs[OUR_PID] = ("RobloxPlayerBeta.exe", 1001.5)       # ours, no window yet
+    assert s.launch_state() == "starting"
+    del env.ps.procs[700]
+    game_opens(env)
+    assert s.launch_state() == "window"
+
+
+def test_a_launcher_still_running_is_starting(env):
+    s = env.session
+    proc = s.launch_game(None)
+    proc.poll = lambda: None
+    assert s.launch_state() == "starting"
+
+
+def test_a_windowless_roblox_is_listed_and_never_ended_while_look_only(env, monkeypatch):
+    s = env.session
+    assert s.windowless() == []                      # his has a window
+    env.ps.procs[800] = ("RobloxPlayerBeta.exe", 100.0)            # 900 s old, no window
+    env.ps.procs[801] = ("RobloxPlayerBeta.exe", 990.0)            # 10 s old: still starting
+    assert s.windowless() == [(800, 900.0)]
+    assert not ws.GHOSTS_LIVE and s.end_windowless() == [] and env.ps.procs.ended == []
+    monkeypatch.setattr(ws, "GHOSTS_LIVE", True)
+    assert s.end_windowless() == [800] and env.ps.procs.ended == [800]
+    assert HIS_PID in env.ps.procs                   # the one with a window is untouched
+
+
 # ---- which window is ours ---------------------------------------------------------
 def test_his_roblox_is_never_ours(env):
     s = env.session

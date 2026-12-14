@@ -46,8 +46,8 @@ REAL = {
     "booster_no": "booster: the next trip goes to pineapple and the white field booster boosts it — 1 in "
                   "7 that it picks pineapple, +200% for about 217s of the trip, when the boosted bag is "
                   "full: worth 62s of gathering against a 119s detour, so not worth the walk",
-    "buff": "waiting out a brown bear morph and Haste (about 3s) before the walk home — its glide "
-            "lands short under a speed buff (0 of 3 tonight, against 7 of 7 without)",
+    "buff": "waiting out a brown bear morph and Haste (about 3s) before the walk home — a timed "
+            "walk lands more often with the bar clear (361 of 370, against 168 of 179 under a buff)",
     "bug_empty": "bug run done in 54s (walked) — pumpkin: no mob health bar and no hit on us in 35 "
                  "look(s) over 4 heading(s), 10.4s; the feed named Werewolf here",
     "respawn": "respawning to get home after the errand (the counter reads 0) — Natro's way back, and "

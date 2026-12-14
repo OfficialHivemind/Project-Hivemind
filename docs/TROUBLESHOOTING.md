@@ -24,29 +24,33 @@ worries you, you can build the installer yourself from the source
 (`installer/README.md`). Please report the antivirus name and the detection
 name in an issue, so we can send it to the vendor as a false positive.
 
-**Linux: the doctor says Hyprland is missing or too old.**
-Hivemind needs Hyprland 0.56 or newer (it only runs inside a window; your own
-desktop stays as it is). Arch and Fedora have it. **Ubuntu, Mint and Debian
-ship an older one**: on those, Hivemind is not beginner-friendly yet. You can
-install a newer Hyprland from the Hyprland wiki, or install Nix and follow the
-NixOS steps in `installer/linux/README-LINUX.md`.
+**Linux: the doctor says labwc is missing.**
+labwc is the small program the game runs inside, out of sight. Install it
+with the command the doctor prints (`sudo apt install labwc` on Ubuntu, Mint
+and Debian). Hivemind was measured on labwc 0.20; it needs 0.7 or newer.
 
-**Linux: "X11 cannot work".**
-Log out and pick the **Wayland** session at your login screen (often a gear
-or a menu next to the password box).
+**"The game window is WxH, but Hivemind needs it at exactly 1920x1080".**
+Every screen position the bot uses is measured on a 1920x1080 picture, so it
+does not start on any other size. Linux: set Settings > Performance > Hidden game screen to
+`labwc`, which is always 1920x1080. Windows: put Roblox on a monitor of at least 1920x1080 and
+set Windows Settings > Display > Scale to 100% for it. Then press Start again.
 
-**Linux: `install.sh` printed a command and stopped.**
-That is on purpose: the installer never uses sudo. Run the one command it
-printed yourself, then run `./install.sh` again.
+**"BREAKS THE BOT: Shift Lock Switch is off" (or Camera Mode, Movement Mode).**
+A Roblox setting that makes the bot walk the wrong way, so it does not start.
+The line itself says which switch to change in Roblox's Settings. On Linux,
+close the game and press Start again: Hivemind sets it for you ("Fix the
+game's settings for the bot" in Settings).
 
-## Starting
-
-**"Not enough memory to start".**
-The bot will not start with less than 6 GB of free memory on Linux (2 GB on
-Windows), so the game is never killed halfway. Close other games, browsers
-and video apps, then press Start again. On an 8 GB PC, close everything else.
+**It stops with "Sober shows its Welcome to Sober window".**
+Sober (the Roblox client on Linux) has never been opened on this PC, so it is
+waiting on its own first-launch window. Open Sober yourself once from your app
+menu, press **Continue**, log in to Roblox, and close it. Then press Start
+again. Hivemind never presses that button for you: its terms are yours to read.
 
 **It never gets past the loading screen ("app never reached home").**
+On Linux, first check the Roblox app's theme: it must be **Light** (in the
+Roblox app, Settings > Theme). The bot knows the app's home page by its
+brightness and never sees a dark one.
 Usually Roblox itself: a disconnect, a Roblox outage, or the Roblox client
 crashing while it starts. Press **Stop**, close the game window, wait a minute
 and press Start again. If it keeps happening, report it with the debug
@@ -70,10 +74,29 @@ roblox.com/download.
   Server**, then check that "Which server Start joins" on the same page reads
   **"this share link"**. With no link in use, Windows joins a public server.
 - **Linux:** Hivemind joins your own private server through the game's
-  Servers tab. If you have none, pick another choice in Settings > Server.
+  Servers tab, unless "Which server Start joins" reads "a public server".
 - "Private server share link" and "Follow a friend in" (type them in the
   search box) are used before everything else: leave them empty unless you
   mean to use them.
+
+**"no private-server Join button in the drawer".**
+If you have no Bee Swarm private server (it can also be the list not loading
+once), set
+Settings > Server > "Which server Start joins" to **"a public server"**.
+
+**"your share link did not join: copy a new one from Roblox" (Windows).**
+In Roblox open Servers, your server, Configure, and copy the share link again.
+Paste it in Settings > Server > "Share link to join" and press Start. No
+private server? Pick "a public server" on the same page.
+
+**"could not find a free hive".**
+Every hive the bot looked at was taken, three joins in a row. Use a private
+server, or press Start again to try another public server.
+
+**"not enough memory to start the game".**
+The message says how much is free and how much is needed. Close other
+programs (a browser, another game), or turn off the optional vision model:
+Settings, search `vision`, "Use the local vision model".
 
 **It walks to the wrong hive or can't find its own.**
 Set **"Your Roblox username"** in Settings (type `username` in the search

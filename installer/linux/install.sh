@@ -4,7 +4,6 @@
 # you to run yourself.
 #
 #   ./install.sh          install into ~/.local/share/hivemind/app
-#   ./install.sh --force  install on Ubuntu/Mint/Debian anyway (your own Hyprland 0.56+)
 #   hivemind uninstall    remove it again (keeps settings and what it learned)
 #
 # NixOS: don't use this. `nix run .` (or `nix profile install .`) in this
@@ -19,20 +18,6 @@ if grep -qi '^ID=nixos' "$OS_RELEASE" 2>/dev/null; then
     echo "    nix profile install $HERE      (or try it: nix run $HERE)"
     exit 1
 fi
-# UBUNTU, MINT, DEBIAN, POP!_OS: no Hyprland 0.56+ in their repositories, so
-# the doctor could never pass (cli/doctor fix_for "hyprland"); stop BEFORE
-# copying anything. Stock Debian/Ubuntu also lack python3-venv (ASSUMED, not
-# seen on a test PC), which made the venv step below crash.
-if grep -qiE '^(ID|ID_LIKE)=.*(debian|ubuntu)' "$OS_RELEASE" 2>/dev/null \
-        && [ "${1:-}" != --force ]; then
-    echo "This looks like Ubuntu, Linux Mint, Debian or Pop!_OS."
-    echo "Hivemind does not work on these yet: they do not have Hyprland 0.56 or newer."
-    echo "Nothing was installed."
-    echo "README-LINUX.md (\"Ubuntu, Mint and Debian\") says what you can do instead."
-    echo "Already built Hyprland 0.56+ yourself? Then run:  ./install.sh --force"
-    exit 1
-fi
-
 echo "Installing Hivemind into $APP"
 mkdir -p "$APP"
 # the code; var/ (what it learned) and an existing .venv are never touched

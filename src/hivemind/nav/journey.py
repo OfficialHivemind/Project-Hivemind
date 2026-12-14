@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Sequence
 
 import math
+import statistics
 
 from ..act.routes import (CAMERA_KEYS, CANNON_MISS, HELD_BACK, SLOT_ROUND_UP,
                          UNWALKED)
@@ -132,6 +133,10 @@ TAPS_PER_FULL_TURN = 8
 HIVE_SLOTS = 6
 # How many ramp readings are averaged before the slot is trusted (`go`).
 SLOT_READS_TO_TRUST = 2
+# Two readings further apart than this wait for a third (see where it is used).
+# The readings of one pad that agreed were within 0.6 of each other; the
+# three pairs with a late wall in them were 0.9-1.4 apart.
+SLOT_READS_SPREAD = 0.8
 
 # A POSE THAT HAS WORKED IS NOT THROWN AWAY FOR ONE BAD WALK (DESIGN 8dw).
 # MEASURED 2026-09-26: attempts 425-437 all left the hive from spawn heading
@@ -1136,11 +1141,24 @@ class Journey:
                 # came: one pad read 3.2 and 2.8 (run-766 and 08:50),
                 # rounded up 4 and 3, so every walk kept feeling for the ramp
                 # and the 08:50 walk out went wide; their mean, 3.0, is 3.
+                # ...AND A THIRD WHEN TWO DISAGREE. MEASURED 2026-12-11: one
+                # pad read [3.1, 4.4], [3.3, 4.2] and [3.8, 2.4] on three
+                # nights -- one reading of each pair is a late wall, and
+                # their mean named the pad beside ours. Past
+                # SLOT_READS_SPREAD apart the middle of three is taken.
                 recent = self._slot_reads[-SLOT_READS_TO_TRUST:]
                 agreed = len(self._slot_reads) >= SLOT_READS_TO_TRUST
+                if agreed and max(recent) - min(recent) > SLOT_READS_SPREAD:
+                    recent = self._slot_reads[-(SLOT_READS_TO_TRUST + 1):]
+                    agreed = len(recent) > SLOT_READS_TO_TRUST
                 if agreed:
+                    middle = statistics.median(recent)
                     reading = max(1, min(HIVE_SLOTS, int(math.floor(
-                        sum(recent) / len(recent) + SLOT_ROUND_UP))))
+                        middle + SLOT_ROUND_UP))))
+                    # The nearest pad, for the legs that walk away from the
+                    # ramp (act/routes._slot_for).
+                    self.runner.hive_slot_near = max(1, min(HIVE_SLOTS, int(
+                        math.floor(middle + 0.5))))
                 if reading is not None and not agreed:
                     # ONE READING IS NOT A FACT. MEASURED 2026-10-08
                     # (run-753): one walk to the ramp read slot 2 and was

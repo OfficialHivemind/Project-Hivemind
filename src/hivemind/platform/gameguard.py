@@ -60,6 +60,50 @@ def _ours(pid: str, proc: Path) -> bool:
     return False
 
 
+def end_orphans(proc: Path = PROC, uid: int | None = None, wait: float = 5.0,
+                kill=os.kill, sleep=None) -> int:
+    """End every process under the bot's own game launcher (OURS_TAG): for a
+    start that has just ended its stale compositors (clear_stale), so whatever
+    is left under the tag has no screen. How many were signalled.
+
+    MEASURED 2026-12-10 (headless labwc, a Stop that ended in a kill): labwc
+    went, the bot's Sober stayed for 22 minutes with nothing to draw on, and
+    the next start was refused with "you are playing Roblox (your own Sober)".
+    Under the nested Hyprland the game went with its compositor. Only the
+    bot's launcher carries the tag, so the owner's own Sober is never under it."""
+    import signal
+    import time
+    if proc is PROC and os.environ.get("PYTEST_CURRENT_TEST"):
+        return 0                    # a test run never ends the real bot's game
+    uid = os.getuid() if uid is None else uid
+    sleep = sleep or time.sleep
+
+    def ours() -> list[int]:
+        found = []
+        for d in proc.iterdir():
+            if not d.name.isdigit() or int(d.name) == os.getpid():
+                continue
+            owner = re.search(rb"\nUid:\s+(\d+)", _read(d / "status"))
+            if owner and int(owner[1]) == uid and _ours(d.name, proc):
+                found.append(int(d.name))
+        return found
+
+    first = ours()
+    for sig, pause in ((signal.SIGTERM, wait), (signal.SIGKILL, 1.0)):
+        left = ours()
+        if not left:
+            break
+        for pid in left:
+            try:
+                kill(pid, sig)
+            except OSError:
+                pass
+        end = time.monotonic() + pause
+        while ours() and time.monotonic() < end:
+            sleep(0.2)
+    return len(first)
+
+
 def games_of(text) -> list[str]:
     """guard.games as names: commas or spaces between them."""
     return [g for g in re.split(r"[,\s]+", str(text or "").lower()) if g]
@@ -70,8 +114,7 @@ def playing(games=(), proc: Path = PROC, nested_config: str = NESTED_CONFIG,
     """What the owner is playing, as a name for a message, or None."""
     uid = os.getuid() if uid is None else uid
     extra = {g.lower() for g in games}
-    sober = theirs = None
-    ours_up = False
+    theirs = None
     for d in proc.iterdir():
         if not d.name.isdigit():
             continue
@@ -85,9 +128,6 @@ def playing(games=(), proc: Path = PROC, nested_config: str = NESTED_CONFIG,
         low = line.lower()
         prog = os.path.basename(argv[0]).lower()
         comm = _read(d / "comm").decode("utf-8", "replace").strip().lower()
-        if (nested_config in line and "hyprland" in low) or (
-                labwc_config in line and prog == "labwc"):     # either backend (RL1b)
-            ours_up = True
         m = prog == "reaper" and re.search(r"SteamLaunch AppId=(\d+)", line)
         if m and m[1] != "0":
             common = re.search(r"steamapps/common/([^/]+)/", line)
@@ -107,8 +147,6 @@ def playing(games=(), proc: Path = PROC, nested_config: str = NESTED_CONFIG,
                 # ponytail: a bot Sober orphaned from its launcher would read as
                 # theirs and hold the bot off until it is closed; say so if seen.
                 theirs = "Roblox (your own Sober)"
-            elif sober is None:
-                sober = "Roblox (your own Sober)"
         for var in _read(d / "environ").split(b"\0"):
             if var.startswith(STEAM_ENV):
                 app = var.split(b"=", 1)[1].decode("utf-8", "replace")
@@ -116,7 +154,9 @@ def playing(games=(), proc: Path = PROC, nested_config: str = NESTED_CONFIG,
                     return f"a Steam game (app {app})"
     if theirs:
         return theirs
-    return None if ours_up else sober
+    # A SOBER UNDER OUR LAUNCHER WITH NO COMPOSITOR OF OURS is the bot's own
+    # orphan, not the owner playing: the next start ends it (`end_orphans`).
+    return None
 
 
 class Watch:

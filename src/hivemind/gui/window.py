@@ -29,6 +29,10 @@ is kept in settings (`gui.mode`).
 """
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -39,7 +43,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow,
                                QStackedWidget, QTabWidget, QVBoxLayout,
                                QWidget)
 
-from .launcher import BotProcess
+from .launcher import CREATE_NO_WINDOW, UTF8_ENV, WINDOWS, BotProcess
 from ..telemetry.events import (Action, Answer, Autonomy, Belief, Command,
                                 Considered, Event, Expiry, FieldStatus, Frame,
                                 Log, Metric, Planter, Question, QuestStep,
@@ -110,10 +114,27 @@ class _Chose:
                        "convert" if "convert" in self.why.lower() else "gather")
 
 
+def check_game_lines(root, say, popen=subprocess.Popen) -> None:
+    """Run `hivemind check-game` (cli/main) and hand each line it prints to `say`."""
+    src = str(Path(root) / "src")
+    env = {**os.environ, **UTF8_ENV,
+           "PYTHONPATH": os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH")) if p)}
+    proc = popen([sys.executable, "-m", "hivemind.cli.main", "check-game"], cwd=str(root),
+                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                 encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                 **({"creationflags": CREATE_NO_WINDOW} if WINDOWS else {}))
+    for line in proc.stdout:
+        # bootstrap's own progress lines are indented; the check's are not
+        if line.strip() and not line.startswith(" "):
+            say(line.strip())
+    proc.wait()
+
+
 class MainWindow(QMainWindow):
     # Stop's outcome, posted back from the thread that waits for the bot to
     # exit, because that wait is 11-25 s and used to freeze the window.
     _stop_finished = Signal(str)
+    _check_said = Signal(str)            # a line of "Test my setup", from its thread
 
     def __init__(self, bridge, parent=None, bot=None):
         super().__init__(parent)
@@ -199,6 +220,9 @@ class MainWindow(QMainWindow):
         # them -- so they looked live and clicking Stop on a running bot did
         # absolutely nothing.
         self.status.start_clicked.connect(self._start)
+        self.status.check_clicked.connect(self._check_game)
+        self.simple.check_clicked.connect(self._check_game)
+        self._check_said.connect(self._check_line)
         self.status.pause_clicked.connect(self._pause_or_resume)
         self.status.stop_clicked.connect(self._stop)
         self.status.handover_clicked.connect(self._handover)
@@ -956,6 +980,35 @@ class MainWindow(QMainWindow):
             # after pressing Play never appeared.
             self.status.set_status(running=True, paused=False,
                                    note=launch.describe())
+
+    # ---- "Test my setup" (act/checkgame) --------------------------------------
+    def _check_game(self, run=None) -> None:
+        """`hivemind check-game` in a process of its own (it opens the game),
+        its PASS/FAIL lines shown as they come. Never beside a bot."""
+        if getattr(self, "_replay_name", ""):
+            self.status.set_note("Demo only: there is no game to test here.")
+            return
+        if self._connected or self.bot.running() or getattr(self, "_checking", False):
+            self.status.set_note("Test my setup: press Stop first, the bot (or a test) "
+                                 "is running.")
+            return
+        if os.environ.get("PYTEST_CURRENT_TEST") and run is None:
+            return                       # as gui/launcher: a test never opens the game
+        self._checking = True
+        self._check_line("Test my setup: opening the game, this takes a minute or two…")
+
+        def job():
+            try:
+                (run or check_game_lines)(self.bot.root, self._check_said.emit)
+            except Exception as exc:
+                self._check_said.emit(f"Test my setup could not run: {exc}")
+            self._checking = False
+        threading.Thread(target=job, daemon=True, name="hivemind-check-game").start()
+
+    def _check_line(self, text: str) -> None:
+        self.status.set_note(text)
+        self.logs.add_thought(Thought(topic="run", text=text, detail=""),
+                              "error" if text.startswith("FAIL") else "info")
 
     # ---- start on boot (ROADMAP U13) ----------------------------------------
     def _make_boot_banner(self) -> QFrame:

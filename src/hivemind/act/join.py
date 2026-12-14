@@ -31,6 +31,7 @@ the whole panel, so there is nothing to disambiguate.
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 
@@ -112,6 +113,13 @@ BUTTON_MAX_W = 220
 # Nothing observed lands between 0.11 and 0.99.
 DRAWER_HEADER = (960, 0, 960, 44)
 DRAWER_DARK_MIN = 0.60
+# THE APP'S HOME IS KNOWN BY ITS BRIGHTNESS (vision/screenstate APP_HOME, and
+# the drawer test above), measured on the Roblox app's LIGHT theme only. A
+# dark-theme home reads as "loading" [assumed from the thresholds; not seen
+# live], so the start that never reaches home says this (act/bootstrap).
+# Worded as a possibility, in brackets: run_farm adds its own cause after it.
+THEME_HINT = (" (if the Roblox app is on its dark theme, switch it to Light in "
+              "its Settings > Theme)")
 
 
 def drawer_open(frame: np.ndarray) -> bool:
@@ -255,8 +263,15 @@ SEARCH_LOOKS = 4
 # title line (x 90-670, y 492-540 at 1280x720) reads "Bee Swarm Simulator By
 # Onett"; only then is the card's picture clicked (x 380, y 320) -- never its
 # blue Play button, which would join a public server.
-TOP_RESULT_TEXT = (90 / 1280, 492 / 720, 670 / 1280, 540 / 720)
-TOP_RESULT_PICTURE = (380 / 1280, 320 / 720)
+# IN PIXELS, NOT A SHARE OF THE FRAME. MEASURED 2026-12-09 (var/join/235059,
+# a 1920x1080 results page): the card is the same size and place as on the
+# 1280x720 page of 21 Oct (the app lays results out from the top left and does
+# not scale them), so the scaled box read the avatar-shop row below and the
+# join ended "no tile that matches" on the day Bee Swarm's thumbnail changed
+# (the template could no longer cover for it). This one box reads "Bee Swarm
+# Simulator By Onett" on both kept frames and on none of the 40 others.
+TOP_RESULT_TEXT = (80, 480, 720, 550)
+TOP_RESULT_PICTURE = (380, 320)
 
 
 @dataclass
@@ -271,12 +286,43 @@ def top_result_is_bss(frame, ocr=None):
     if ocr is None:
         from .shoplook import _ocr_line
         ocr = lambda f, box: _ocr_line(f, box, psm=6)
-    h, w = frame.shape[:2]
-    box = (int(TOP_RESULT_TEXT[0] * w), int(TOP_RESULT_TEXT[1] * h),
-           int(TOP_RESULT_TEXT[2] * w), int(TOP_RESULT_TEXT[3] * h))
-    text = " ".join(str(ocr(frame, box) or "").lower().split())
+    text = " ".join(str(ocr(frame, TOP_RESULT_TEXT) or "").lower().split())
     if "bee swarm simulator" in text and "onett" in text:
-        return _Hit((int(TOP_RESULT_PICTURE[0] * w), int(TOP_RESULT_PICTURE[1] * h)))
+        return _Hit(TOP_RESULT_PICTURE)
+    return None
+
+
+# ...AND THE RESULTS AS A GRID OF GAME TILES, a name and a player count under
+# each. MEASURED 2026-12-13 (var/join/181817-never_found_the_Servers_row.png,
+# 1920x1080): no "By Onett" card any more; tiles 271 px wide every 290 px from
+# x 128, names at y 322 and 543. Read there, the second tile alone said
+# "Bee Swarm Simulator" (88.8K playing) among "[Public Test Realm] Bee Swarm
+# Sim...", "Bee Swarm Simulator Paradise!", "... Fan Showcase", "Steal a Bee
+# Swarm Simulator" and seven more. So a tile counts only when its name IS
+# "Bee Swarm Simulator" and thousands play it (a "K" or "M" count).
+GRID_LEFT, GRID_STEP, GRID_TILE_W = 128, 290, 271
+GRID_TITLE_YS = (322, 543)
+GRID_PICTURE_UP = 85             # from the name line up to the picture's middle
+_PLAYERS_K = re.compile(r"\d[\d.,]*\s*[KkMm]\b")
+
+
+def grid_result_is_bss(frame, ocr=None):
+    """The picture centre of the search-results tile named exactly "Bee Swarm
+    Simulator" with thousands playing, else None."""
+    if ocr is None:
+        from .shoplook import _ocr_line
+        ocr = lambda f, box: _ocr_line(f, box, psm=7)
+    width = frame.shape[1]
+    for ty in GRID_TITLE_YS:
+        x = GRID_LEFT
+        while x + GRID_TILE_W <= width:
+            name = " ".join(str(ocr(frame, (x - 2, ty, x + GRID_TILE_W + 4, ty + 26)) or "")
+                            .lower().split())
+            if name == "bee swarm simulator":
+                stats = str(ocr(frame, (x - 2, ty + 24, x + 200, ty + 46)) or "")
+                if _PLAYERS_K.search(stats):
+                    return _Hit((x + GRID_TILE_W // 2, ty - GRID_PICTURE_UP))
+            x += GRID_STEP
     return None
 
 
@@ -321,6 +367,14 @@ def search_for_the_game(ui, bss_tile, note):
             hit = None
         if hit is not None:
             note("the top search result reads Bee Swarm Simulator by Onett — opening it")
+            return hit
+        try:
+            hit = grid_result_is_bss(frame)
+        except Exception:
+            hit = None
+        if hit is not None:
+            note("a search result is named Bee Swarm Simulator, with thousands "
+                 "playing — opening it")
             return hit
         time.sleep(TILE_LOOK_SECONDS)
     note("the search results show no tile that matches Bee Swarm's — clicking nothing")
@@ -471,8 +525,12 @@ def join_private_server(ui, servers_label: np.ndarray,
         if button is not None:
             break
     if button is None:
-        return JoinResult(False, "no private-server Join button in the drawer",
-                          ui.trace)
+        # AN ACCOUNT WITH NO PRIVATE SERVER ends here every time (one with a
+        # server now and then), so the reason says where the other choice is (the first words unchanged:
+        # the saved screen's name and the failure streak key on them).
+        from ..platform.lastserver import NO_PRIVATE_SERVER
+        return JoinResult(False, "no private-server Join button in the drawer — "
+                          f"{NO_PRIVATE_SERVER}", ui.trace)
     if name:
         button = chosen_button(ui.frame(), name, button, stage, ocr=ocr,
                                live=JOIN_CHOSEN_LIVE if live is None else live)

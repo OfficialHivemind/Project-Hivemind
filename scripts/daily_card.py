@@ -89,6 +89,20 @@ def stats(hours: float = 24.0, now: float | None = None, var: Path = VAR) -> dic
         if words.startswith("died:"):        # 2-4 lines a death (show)
             out["deaths"] += at - last_death > show.DEATH_TOAST_GAP_SECONDS
             last_death = at
+    # STINGERS, from the reward feed's own drop lines (var/mob_drops.jsonl:
+    # every "dropped N <item>" the bot read). The owner, 2026-12-10: "a
+    # stingers counter on the telegram cards".
+    out["stingers"] = 0
+    try:
+        for line in (var / "mob_drops.jsonl").read_text().splitlines():
+            try:
+                drop = json.loads(line)
+            except ValueError:
+                continue
+            if since <= drop.get("at", 0) <= now and "stinger" in str(drop.get("item", "")).lower():
+                out["stingers"] += int(drop.get("amount") or 0)
+    except OSError:
+        pass
     if not rows:
         return out
     # HONEY FROM THE HUD, first read to last: everything the day earned
@@ -265,6 +279,7 @@ def render(s: dict, out: Path, day: str) -> Path:
     # say it is hours OUT OF the card's window (ROADMAP TG10)
     tiles.append((f"{s.get('farming_hours', 0):.1f} of {s['hours']:.0f}h", "spent farming"))
     tiles.append((str(s.get("trips", 0)), "trips banked"))
+    tiles.append((str(s.get("stingers", 0)), "stingers collected"))
     if "home_landed" in s:
         tiles.append((f"{s['home_landed'] * 100:.0f}%", "walks home landed"))
     if hourly:                                # the hour's own story: six tiles fit

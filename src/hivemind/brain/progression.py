@@ -103,6 +103,22 @@ def hive_from(settings) -> str:
     return value if value in HIVES else DEFAULT_HIVE
 
 
+def hive_colour(settings) -> str | None:
+    """The hive colour the player has SET (`progression.hive`, else
+    account.yaml's hive.colour), None while it is 'not sure': what colour
+    weighting and the blue-only guide go by. `hive_from` still names the
+    plan to follow, blue when unset."""
+    value = str((settings.get("progression.hive") if settings is not None else "")
+                or "").lower()
+    if value not in HIVES:
+        try:
+            from .knowledge import standing
+            value = str(standing().colour or "").lower()
+        except Exception:
+            value = ""
+    return value if value in HIVES else None
+
+
 def _goals(data: dict) -> list:
     """[(stage index, goal)] in file order."""
     return [(i, g) for i, st in enumerate(data.get("stages") or [])

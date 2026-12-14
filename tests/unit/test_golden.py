@@ -426,8 +426,15 @@ def _cases():
             yield pytest.param(name, reader, want, id=f"{name}:{reader}")
 
 
+# Cases of a non-OCR reader that still end in tesseract: this frame's empty-bag
+# banner scores 0.503 on its template, inside make_honey's unsure band
+# (0.30-0.55), so the banner's words decide (MEASURED 2026-12-10, a PC without
+# tesseract read False).
+OCR_CASES = {("golden/pad_floor_false_night-0930.jpg", "make_honey")}
+
+
 def _check(name, reader, want):
-    if reader in OCR and shutil.which("tesseract") is None:
+    if (reader in OCR or (name, reader) in OCR_CASES) and shutil.which("tesseract") is None:
         pytest.skip("tesseract is not installed")
     got = READERS[reader](_frame(name))
     if isinstance(want, float):

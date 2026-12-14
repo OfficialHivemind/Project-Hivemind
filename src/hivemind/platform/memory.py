@@ -275,7 +275,9 @@ class Memory:
             return ""
         steps = []
         if self.available_gb < SAFE_TO_START_GB:
-            steps.append("turn off the vision model (it uses about 6 GB)")
+            steps.append("close other programs (a browser, another game)")
+            steps.append("or turn off the optional vision model, Settings > 'Use "
+                         "the local vision model' (perf.vlm; it uses about 6 GB)")
             steps.append("close the Hivemind GUI if it is only showing a demo")
         if self.stall_pct is not None and self.stall_pct >= STALLED_PCT:
             steps.append("programs are already waiting on memory; close "
@@ -313,17 +315,19 @@ def read() -> Memory:
     )
 
 
-def model_rss_gb(proc: Path = Path("/proc")) -> float | None:
-    """Resident memory of the local model server (MODEL_PROCESS), in GB; the
-    largest when several run, None when none does. Read from each process's
-    `status`, which any user may read, so this asks nothing of ollama."""
+def model_server(proc: Path = Path("/proc"), skip=()) -> tuple[int, float] | None:
+    """(pid, resident GB) of the largest local model server (MODEL_PROCESS)
+    whose pid is not in `skip`, None when there is none. Read from each
+    process's `status`, which any user may read, so this asks nothing of
+    ollama. `skip`: servers found to be somebody else's model (run_farm)."""
     largest = None
     for status in proc.glob("[0-9]*/status"):
         try:
+            pid = int(status.parent.name)
             text = status.read_text()
-        except OSError:
+        except (OSError, ValueError):
             continue                   # gone between the listing and the read
-        if not text.startswith(f"Name:\t{MODEL_PROCESS}\n"):
+        if pid in skip or not text.startswith(f"Name:\t{MODEL_PROCESS}\n"):
             continue
         for line in text.splitlines():
             if line.startswith("VmRSS:"):
@@ -331,9 +335,17 @@ def model_rss_gb(proc: Path = Path("/proc")) -> float | None:
                     gb = float(line.split()[1]) / 1024 / 1024   # kB -> GB
                 except (IndexError, ValueError):
                     break
-                largest = gb if largest is None else max(largest, gb)
+                if largest is None or gb > largest[1]:
+                    largest = (pid, gb)
                 break
     return largest
+
+
+def model_rss_gb(proc: Path = Path("/proc")) -> float | None:
+    """Resident memory of the largest local model server, in GB; None when
+    none runs."""
+    server = model_server(proc)
+    return server[1] if server else None
 
 
 def read_stall(path: Path = PRESSURE) -> tuple[float | None, float | None]:

@@ -56,7 +56,7 @@ def _bare_machine(monkeypatch, session="x11"):
 @pytest.mark.parametrize("family", ["arch", "debian", "fedora", "nixos", "other"])
 def test_every_missing_requirement_fails_with_a_fix(monkeypatch, family):
     _bare_machine(monkeypatch)
-    checks = doctor.environment(family)
+    checks = doctor.environment(family, "hyprland")
     failed = {c.name: c for c in checks if c.status == doctor.FAIL}
     for name in ("a Wayland desktop session", "Python: pywayland", "Python: PySide6 (the window)",
                  "Hyprland 0.56+", "Tesseract (reads text)", "Flatpak"):
@@ -73,6 +73,33 @@ def test_every_missing_requirement_fails_with_a_fix(monkeypatch, family):
         assert "services.flatpak.enable = true;" in failed["Flatpak"].fix
 
 
+def test_a_bare_machine_is_asked_for_labwc_not_hyprland(monkeypatch):
+    """"auto" (platform/current.compositor): no Hyprland that fits, so the
+    headless labwc, which needs no Wayland desktop."""
+    _bare_machine(monkeypatch)
+    monkeypatch.delenv("HIVEMIND_COMPOSITOR", raising=False)
+    monkeypatch.delenv("HIVEMIND_LABWC", raising=False)
+    monkeypatch.setattr("hivemind.platform.current._hyprland_fits", lambda: False)
+    monkeypatch.setattr("hivemind.world.settings.Settings.get",
+                        lambda self, key, default=None: default)
+    checks = {c.name: c for c in doctor.environment("debian")}
+    assert "Hyprland 0.56+" not in checks
+    assert checks["a Wayland desktop session"].status == doctor.OK
+    assert checks["labwc (headless compositor)"].fix.startswith("sudo apt install labwc")
+
+
+def test_a_labwc_older_than_0_7_fails(monkeypatch):
+    import types
+    from hivemind.platform import wlr_session
+    monkeypatch.setattr(wlr_session, "find_labwc", lambda: ("/usr/bin/labwc", None))
+    said = types.SimpleNamespace(stdout="labwc 0.6.4 (+xwayland)", stderr="")
+    monkeypatch.setattr(doctor, "run_cmd", lambda *a, **k: said)
+    [check] = doctor.labwc_checks("debian")
+    assert check.status == doctor.FAIL and "0.6" in check.detail
+    said.stdout = "labwc 0.7.1 (+xwayland)"
+    assert doctor.labwc_checks("debian")[0].status == doctor.OK
+
+
 def test_one_root_command_for_everything_missing(monkeypatch):
     _bare_machine(monkeypatch)
     command = doctor.one_command(doctor.environment("debian"), "debian")
@@ -82,7 +109,7 @@ def test_one_root_command_for_everything_missing(monkeypatch):
     assert doctor.one_command(doctor.environment("nixos"), "nixos") == ""
 
 
-def test_hyprland_version(monkeypatch):
+def test_hyprland_version(tmp_path, monkeypatch):
     assert doctor.hyprland_version("Hyprland 0.56.2 built from branch main") == (0, 56, 2)
     assert doctor.hyprland_version("Hyprland v0.41.2") == (0, 41, 2)
     assert doctor.hyprland_version("garbage") is None
@@ -96,12 +123,18 @@ def test_hyprland_version(monkeypatch):
         if argv[0] == "flatpak":
             out = "org.vinegarhq.Sober\n"
         return subprocess.CompletedProcess(argv, 0, out, "")
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(doctor, "run_cmd", fake_run)
     checks = {c.name: c for c in doctor.environment("fedora")}
     assert checks["Hyprland 0.56+"].status == doctor.FAIL
     assert checks["Hyprland 0.56+"].fix.endswith("sudo dnf install hyprland")
     assert checks["Tesseract's afr language"].fix == "sudo dnf install tesseract-langpack-afr"
     assert checks["Sober (Roblox, from Flathub)"].status == doctor.OK
+    # a Sober nobody has logged in to yet is a warning with the way to fix it
+    assert checks["Roblox login in Sober"].status == doctor.WARN
+    assert "log in" in checks["Roblox login in Sober"].fix
+    (tmp_path / doctor.SOBER_COOKIES).mkdir(parents=True)
+    assert "Roblox login in Sober" not in {c.name for c in doctor.environment("fedora")}
 
 
 def test_report_is_plain_english_with_marks(monkeypatch):
@@ -268,19 +301,11 @@ def test_the_wayland_bindings_are_not_gitignored():
     assert not [ln for ln in ignore if "wl/gen" in ln and not ln.startswith("#")]
 
 
-def test_install_stops_on_ubuntu_mint_debian_before_copying(tmp_path):
-    """ux report #1: Mint/Ubuntu/Debian have no Hyprland 0.56+, so install.sh
-    stops with nothing installed instead of saying "Installed"."""
-    release = tmp_path / "os-release"
-    release.write_text(RELEASES["debian"])
-    home = tmp_path / "home"
-    home.mkdir()
-    done = subprocess.run(["bash", str(ROOT / "installer/linux/install.sh")],
-                          env={"PATH": os.environ["PATH"], "HOME": str(home),
-                               "HIVEMIND_OS_RELEASE": str(release)},
-                          capture_output=True, text=True, timeout=30)
-    assert done.returncode == 1 and "Nothing was installed." in done.stdout
-    assert "--force" in done.stdout and not any(home.iterdir())
+def test_install_no_longer_turns_ubuntu_mint_debian_away():
+    """REL-E: they get the headless labwc (platform/current.compositor), so
+    install.sh has no distro it refuses but NixOS (the flake)."""
+    text = (ROOT / "installer/linux/install.sh").read_text(encoding="utf-8")
+    assert "Nothing was installed" not in text and "--force" not in text
 
 
 def test_bundle_and_kept_demo_folder(tmp_path):

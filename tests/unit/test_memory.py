@@ -86,3 +86,18 @@ def test_attaching_to_a_kept_game_does_not_ask_for_the_game_twice():
                      stall_pct=0.0)
     assert starved.short_for(kept=True)
     assert "kept game" in tight.describe(kept=True) and "UNDER PRESSURE" not in tight.describe(kept=True)
+
+
+def test_model_server_names_the_largest_and_skips_the_ones_not_ours(tmp_path):
+    """Another program's 12 GB model is not ours to recycle (run 1299: 94
+    'recycles' of it in a session)."""
+    from hivemind.platform import memory
+    for pid, name, kb in ((10, "llama-server", 12_000_000),
+                          (11, "llama-server", 2_500_000), (12, "python", 99_000_000)):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "status").write_text(f"Name:\t{name}\nVmRSS:\t{kb} kB\n")
+    pid, gb = memory.model_server(tmp_path)
+    assert pid == 10 and round(gb, 1) == 11.4
+    assert memory.model_server(tmp_path, skip={10})[0] == 11
+    assert memory.model_server(tmp_path, skip={10, 11}) is None
+    assert round(memory.model_rss_gb(tmp_path), 1) == 11.4

@@ -88,6 +88,9 @@ def test_vram_reads_the_biggest_card(tmp_path, monkeypatch):
         (tmp_path / name / "device" / "mem_info_vram_total").write_text(str(size))
     (tmp_path / "card1-DP-1").mkdir()
     monkeypatch.setattr(hardware.shutil, "which", lambda _: None)
+    # On Windows vram_gb also reads this PC's own display adapters from the
+    # registry (a test PC's built-in Intel answered 2.0 GB for "nothing").
+    monkeypatch.setattr(hardware, "_vram_windows", lambda: iter(()))
     assert hardware.vram_gb(tmp_path) == 12.0
     assert hardware.vram_gb(tmp_path / "nothing") is None
 

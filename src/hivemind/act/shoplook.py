@@ -30,6 +30,7 @@ counter's own prompt reads; the caller owns getting there and home.
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 import time
 from dataclasses import dataclass, field
@@ -390,6 +391,67 @@ def prompt_text(frame, run=None) -> str:
     finder cannot see (a red one over a red wall)."""
     low = _ocr_line(frame, PROMPT_BOX, run).lower()
     return " ".join("".join(c if c.isalpha() else " " for c in low).split())
+
+
+# A PANEL'S WORDS WITHOUT THE VISION MODEL (a new install: perf.vlm false).
+# MEASURED 2026-12-10 on 300 of the owner's saved panel crops (var/vlm_samples,
+# the model's own transcription as the answer), letters and digits compared:
+#   the grey crop, one line (psm 7)        189 the same
+#   the grey crop, a block (psm 6)         240
+#   only the near-white letters, a block   247   <- this
+# Every "Fire the Red Cannon", "Open Shop" and field booster the same; the
+# misses are a letter ("tne") or A TIMER'S COLON ("1:46" read "146"), and a
+# wrong timer presses a machine early. So a read with a digit in it counts
+# only when its timer parses (act/errands.countdown_seconds); otherwise "".
+def panel_text(crop, run=None) -> str:
+    """The words on a top-centre panel's own crop, by tesseract; "" when it
+    cannot be trusted (fewer than two words, or digits that are no timer)."""
+    import subprocess
+    import cv2
+    import numpy as np
+    from ..vision.beemenu import LANGUAGE, TESSERACT
+    from .errands import countdown_seconds
+    if crop is None or getattr(crop, "size", 0) == 0:
+        return ""
+    hsv = cv2.cvtColor(np.ascontiguousarray(crop[:, :, :3]), cv2.COLOR_BGR2HSV)
+    white = ((hsv[..., 1] < 60) & (hsv[..., 2] > 200)).astype(np.uint8) * 255
+    big = cv2.resize(255 - white, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    ok, png = cv2.imencode(".png", big)
+    if not ok:
+        return ""
+    try:
+        out = (run or subprocess.run)(
+            [TESSERACT, "stdin", "stdout", "-l", LANGUAGE, "--psm", "6"],
+            input=png.tobytes(), capture_output=True, timeout=10.0)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    raw = out.stdout
+    words = (raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)).split()
+    if words and len(words[0]) == 1:            # the key's own letter, "E"
+        words = words[1:]
+    text = " ".join(words)
+    if sum(1 for w in words if sum(c.isalpha() for c in w) >= 3) < 2:
+        return ""
+    # A TIMER STANDS IN BRACKETS, so only digits from a bracket on must parse
+    # as one. MEASURED 2026-12-13 on the Free Ant Pass Dispenser's two panels
+    # (run 1303 and var/places/ant_pass-after-151306.jpg): "You Already Have
+    # 10 or More Ant Passes" was dropped for its "10", so a full machine read
+    # as no panel and was walked to again; and "(1:59:56)" came back
+    # "(1.59:56)" -- a colon read as a full stop between digits, which is put
+    # back before the timer is judged (a colon LOST, "146", still fails).
+    head, bracket, tail = text.partition("(")
+    if bracket:
+        tail = re.sub(r"(?<=\d)\.(?=\d\d)", ":", tail)
+        # ...AND FOUR DIGITS WITH THE COLON LOST ARE MINUTES AND SECONDS.
+        # MEASURED 2026-12-13 over 900 saved place frames: 37 timers read
+        # "(4456)"-style, every one a Blue or Red Field Booster just pressed,
+        # and every one 44:54-44:57 of its 45-minute cooldown once mended. A
+        # three-digit run ("146") is still refused: nothing measured it.
+        tail = re.sub(r"^(\d\d)([0-5]\d)\)", r"\1:\2)", tail)   # tail: after the "("
+        text = head + bracket + tail
+        if any(c.isdigit() for c in tail) and countdown_seconds(text) is None:
+            return ""
+    return text
 
 
 # A GIVER'S PROMPT RAISED ONE PANEL-HEIGHT. MEASURED 2026-10-12 (route audit):
@@ -976,3 +1038,28 @@ def ticket_tent_steer(frame) -> str:
     if dx > CARPET_DEADBAND:
         return "wd"
     return "w"
+
+
+# THE PANEL WHERE IT ALWAYS IS, for when the box finder loses it. MEASURED
+# 2026-12-11: `banner.find` is None on every saved Strawberry Dispenser frame
+# (a red banner in front of the red building; var/place_misses.json counted 64
+# visits without its timer) and on some Treat Dispenser ones, while the words
+# sit in the panel's own box (banner.PANEL_AT, PANEL_SIZE -- the box of all 98
+# found panels among 150 saved place frames). Read there, 22 of the 22 missed
+# panels gave their words and timer; 23 frames with no panel gave "". On 1,331
+# walking frames with no box: 3 real prompts read, 2 lines of scenery noise --
+# hence the first word must be one a prompt starts with.
+PANEL_LEADS = ("use", "open", "fire", "talk", "claim", "make", "collect",
+               "activate", "enter", "join", "start", "buy", "equip", "plant")
+
+
+def panel_text_in_place(frame, run=None) -> str:
+    """The top-centre panel's words read at its fixed place, "" when the words
+    there do not begin as a prompt does. For frames `banner.find` gave up on."""
+    from hivemind.vision import banner
+    (x, y), (w, h) = banner.PANEL_AT, banner.PANEL_SIZE
+    if frame is None or frame.shape[0] < y + h or frame.shape[1] < x + w:
+        return ""
+    text = panel_text(frame[y:y + h, x:x + w], run=run) or ""
+    first = "".join(c for c in (text.split() or [""])[0].lower() if c.isalpha())
+    return text if first in PANEL_LEADS else ""

@@ -1026,10 +1026,10 @@ def test_a_join_receipt_on_the_way_is_not_counted_as_a_pad():
     assert any(n.startswith("row left pad 1 after") for n in notes), notes
 
 
-def test_the_row_search_ships_look_only_and_says_what_it_would_do():
+def test_the_row_search_is_live_and_look_only_still_says_what_it_would_do():
     from hivemind.act import hive
     import hivemind
-    assert hive.CLAIM_ROW_LIVE is False
+    assert hive.CLAIM_ROW_LIVE is True       # live 2026-12-10: 3 public joins, 3 claims
     strip, notes = _Strip(SERVER_1189), []
     result = _strip_join(strip, notes, row_live=False)
     assert not result.ok and "e" not in strip.taps
@@ -1056,3 +1056,82 @@ def test_a_turned_retry_does_not_search_a_row_that_is_not_ahead():
 def test_the_trade_prompt_split_over_two_lines_is_not_a_pad():
     from hivemind.act.hive import SlotState, _state_of
     assert _state_of("Send Trade Request to\nsomeplayer") is SlotState.UNKNOWN
+
+
+def test_a_step_stops_on_the_pad_it_would_have_walked_over():
+    """Live 2026-12-10: 'Claim Hive' showed mid-step and the step ended against
+    the wall behind the pad. The hold now ends when the panel comes up."""
+    import contextlib
+    at, walking, claimed = [0], [False], []
+
+    class Vin(SweepInput):
+        def tap(self, key, ms=40):
+            if key == CLAIM_KEY:
+                claimed.append(1)
+
+        @contextlib.contextmanager
+        def held(self, *keys):
+            walking[0] = True
+            try:
+                yield
+            finally:
+                walking[0] = False
+
+    def frames():
+        if walking[0]:
+            at[0] += 1                      # one look = one stride
+        return at[0]
+
+    def on_pad(frame) -> bool:
+        return 30 <= frame < 34             # the pad is four strides wide; a step is ~20
+
+    def read_text(frame):
+        if not on_pad(frame):
+            return ""
+        return "To Make Honey, Collect Pollen" if claimed else "Claim Hive"
+
+    result = sweep_and_claim(Vin(), frames, read_text, panel_seen=on_pad, look_steps=1,
+                             sleep=lambda s: None)
+    assert result.ok and result.newly_claimed and on_pad(at[0]) and not walking[0]
+
+
+def test_the_hive_row_is_a_ruler_for_the_walking_speed():
+    """Live 2026-12-10: prompts came up 1.015 s and 1.26 s apart in turn, and
+    any two gaps in a row took 2.27-2.29 s: 73.6 studs at the true 32.2."""
+    from hivemind.act import hive
+    assert abs(hive.row_walkspeed([1.239, 2.273, 3.528]) - 32.2) < 0.2
+    assert abs(hive.row_walkspeed([1.351, 2.367, 3.623, 4.636, 5.909]) - 32.3) < 0.2
+    assert hive.row_walkspeed([1.2, 2.3]) is None                 # two pads: no reading
+    assert hive.row_walkspeed([0.1, 0.2, 0.3]) is None            # 736 studs/s: no walking speed
+    assert hive.row_walkspeed([1.0, 2.0, 3.3, 4.0, 4.9]) is None  # a buff came and went
+
+
+def test_measuring_the_speed_walks_left_right_and_back_and_needs_both_ways():
+    import contextlib
+    from hivemind.act import hive
+    now, held, holds = [0.0], [None], []
+
+    class Vin:
+        @contextlib.contextmanager
+        def held(self, key):
+            held[0] = key
+            holds.append(key)
+            try:
+                yield
+            finally:
+                held[0] = None
+
+    def clock():
+        now[0] += 0.01                       # every look takes 10 ms
+        return now[0]
+
+    def seen(_frame) -> bool:                # a prompt for 0.3 s every 1.14 s of walking
+        return (now[0] % 1.14) < 0.3
+
+    speed, why = hive.measure_walkspeed(Vin(), lambda: 1, seen, clock=clock,
+                                        sleep=lambda s: None)
+    assert holds == ["a", "d", "a"] and held[0] is None
+    assert abs(speed - 2 * hive.ROW_SLOT_STUDS / 2.28) < 0.5, (speed, why)
+    none, why = hive.measure_walkspeed(Vin(), lambda: 1, lambda f: False, clock=clock,
+                                       sleep=lambda s: None)
+    assert none is None and "fewer than three pads" in why

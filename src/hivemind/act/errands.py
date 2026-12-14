@@ -802,6 +802,17 @@ def run_errand(errand: Errand, *, walk, frames, read_text, vin=None,
         result.next_in = capped(countdown_seconds(after), errand.every_hours)
         if result.next_in is not None:
             break
+        # FULL, SAID ONLY ONCE PRESSED. MEASURED 2026-12-13: the Free Ant
+        # Pass Dispenser read "Use the Free Ant Pass Dispenser", was pressed,
+        # and only then said "You Already Have 10 or More Ant Passes"; booked
+        # as a press with no timer, it was counted a miss. Nothing was given,
+        # so it is a full machine, looked at again after its period.
+        if errand.is_full(after):
+            result.full, result.used = True, False
+            result.cooling = errand.every_hours * 3600.0 if errand.every_hours else None
+            result.reason = (f"pressed, and its panel then said there is nothing "
+                             f"to give ({result.read_back[-1]!r})")
+            return result
     # The panel changing is evidence the press did something; not changing is
     # NOT evidence it did nothing, because plenty of things in this game give
     # you an item without altering the prompt. So this is reported, not judged.

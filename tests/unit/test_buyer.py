@@ -231,3 +231,17 @@ def test_magic_beans_for_the_blender_when_no_planter_waits_on_them():
                                      bought=("Blue Clay Planter",), crafting=Crafting())
     assert bean.count == 3 and "Blender's crafts for the Diamond Mask (94 short)" in bean.why
     assert not bean.can_buy
+
+
+def test_a_red_or_white_hive_is_not_judged_by_the_blue_guide(tmp_path, monkeypatch):
+    """No judgement, so no Royal Jelly is planned for rolls the bot skips."""
+    import json
+    (tmp_path / "bees.json").write_text(json.dumps(
+        {"bees": {"basic": 5}, "total": 5, "verified": True}))
+    seen = {}
+    monkeypatch.setattr(buyer, "plan_purchases",
+                        lambda plan, **kw: seen.update(kw) or kw["judgement"])
+    assert buyer.from_files(None, tmp_path, settings={"progression.hive": "blue"}) is not None
+    for colour in ("red", "white"):
+        assert buyer.from_files(None, tmp_path,
+                                settings={"progression.hive": colour}) is None

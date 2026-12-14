@@ -241,6 +241,17 @@ def _signatures() -> set[str]:
 # getWindowInfo(uuid) gives its pid -- this session's Hyprland -- and
 # "minimized: true".
 KWIN_QDBUS = "qdbus6"
+# Some distros (Fedora) ship the same tool as qdbus-qt6 [from their package
+# lists; not run on one].
+KWIN_QDBUS_ALT = "qdbus-qt6"
+
+
+def kwin_qdbus(which=None) -> str | None:
+    """The path of Qt 6's qdbus under either name, or None."""
+    which = which or shutil.which
+    return which(KWIN_QDBUS) or which(KWIN_QDBUS_ALT)
+
+
 KWIN_QDBUS_TIMEOUT_S = 3.0
 HOST_WINDOW_QUERY = "aquamarine"
 # AND A NEW WINDOW TAKES THE USER'S KEYBOARD. MEASURED 2026-09-27
@@ -593,7 +604,9 @@ class Session:
             killed += self._end_parent()
         if killed:
             time.sleep(3.0)      # let its clients notice and exit
-        return killed
+        # ...and a game of ours that outlived its compositor (gameguard.end_orphans)
+        from .gameguard import end_orphans
+        return killed + end_orphans()
 
     def _start_once(self, timeout: float) -> "Session":
         hypr = shutil.which("hyprland") or shutil.which("Hyprland")
@@ -745,7 +758,7 @@ class Session:
         if self.headless:                # no window on anyone's desktop
             return None
         pid = self.compositor_pid()      # an attached session has no proc
-        qdbus = shutil.which(KWIN_QDBUS)
+        qdbus = kwin_qdbus()
         if pid is None or qdbus is None:
             return None
 
@@ -816,7 +829,7 @@ class Session:
         if self.headless:
             return ""
         pid = self.compositor_pid()      # an attached session has no proc
-        qdbus = shutil.which(KWIN_QDBUS)
+        qdbus = kwin_qdbus()
         if pid is None or qdbus is None:
             return ""
         tag = f"HIVEMIND-{what.upper()}-{pid}-{int(time.time() * 1000)}"

@@ -53,7 +53,6 @@ every rectangle is in physical pixels [verified: SetProcessDpiAwarenessContext].
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -83,6 +82,20 @@ SW_SHOWNOACTIVATE = 4
 # Where the run notes the Roblox it launched (pid + start time), alive or kept.
 OURS_FILE = ("night", "roblox.json")
 LAUNCH_GRACE_S = 2.0               # a game "started after our launch" may be this early (clock rounding)
+# ROBLOX'S OWN UPDATER. When the client is out of date the launcher fetches a
+# new one before any game window opens. [assumed] names, NOT MEASURED (no
+# Roblox on the build PC, 2026-12-10): the installer Roblox ships today and
+# its older launcher. launch_state() only SAYS so; nothing is ended or waited
+# on by name.
+UPDATERS = ("robloxplayerinstaller.exe", "robloxplayerlauncher.exe")
+# A ROBLOX WITH NO WINDOW (a "ghost"). Old enough that it is not one still
+# starting [assumed 60 s; a start here shows a window in well under that].
+# LOOK-ONLY: windowless() lists them and the start says so; end_windowless()
+# ends nothing until GHOSTS_LIVE. Why not live: the client can stay running in
+# the tray with no window (seen 2026-10 on the owner's PC: a roblox:// link
+# reused it), and that one is the owner's, not a leftover.
+GHOST_AGE_S = 60.0
+GHOSTS_LIVE = False
 
 
 def win_uri(private_link: str | None = None) -> str:
@@ -111,7 +124,7 @@ def protocol_command() -> str | None:
 
 def newest_player(local: Path | None = None) -> Path | None:
     """The newest installed RobloxPlayerBeta.exe, or None."""
-    local = local or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Roblox" / "Versions"
+    local = local or datapaths.local_appdata() / "Roblox" / "Versions"
     found = sorted(local.glob("version-*/RobloxPlayerBeta.exe"),
                    key=lambda p: p.stat().st_mtime, reverse=True)
     return found[0] if found else None
@@ -295,6 +308,44 @@ class WinSession:
         hwnd = self.game_hwnd()
         return bool(hwnd) and w.foreground(self._u()) == hwnd
 
+    def launch_state(self) -> str:
+        """What a launch has produced so far, for the wait in act/bootstrap:
+        "window" (ours is open), "starting" (a Roblox of ours runs with no
+        window yet, or what we started has not exited), "updating" (none of
+        ours, but Roblox's updater runs) or "nothing" (the link opened
+        nothing that is still there). Process names and start times only."""
+        if self.game_window_open():
+            return "window"
+        seen = [((p.info.get("name") or "").lower(), p.pid, p.info.get("create_time") or 0.0)
+                for p in psutil.process_iter(["name", "create_time"])]
+        if any(name == ROBLOX and self._ours(pid, made) for name, pid, made in seen):
+            return "starting"
+        if any(name in UPDATERS for name, _, _ in seen):
+            return "updating"
+        if self.proc is not None and self.proc.poll() is None:
+            return "starting"
+        return "nothing"
+
+    def windowless(self, now: float | None = None) -> list[tuple[int, float]]:
+        """(pid, age in seconds) of every Roblox that shows NO visible
+        top-level window, is not ours and is older than GHOST_AGE_S."""
+        u = self._u()
+        shown = {w.window_pid(u, hwnd) for hwnd in w.top_windows(u) if u.IsWindowVisible(hwnd)}
+        now = time.time() if now is None else now
+        return sorted((pid, now - made) for pid, made in _roblox_pids().items()
+                      if pid not in shown and pid != self.pid and now - made >= GHOST_AGE_S)
+
+    def end_windowless(self) -> list[int]:
+        """End each windowless() Roblox, by pid AND start time. Look-only
+        (returns []) until GHOSTS_LIVE: see the note at GHOST_AGE_S."""
+        if not GHOSTS_LIVE:
+            return []
+        ended = []
+        for pid, _ in self.windowless():
+            self._end(pid, _start_time(pid))
+            ended.append(pid)
+        return ended
+
     def describe_windows(self) -> str:
         u = self._u()
         roblox = _roblox_pids()
@@ -309,7 +360,8 @@ class WinSession:
     def fullscreen_focused(self, tries: int = 3, settle_s: float = 0.5) -> str:
         """A 1920x1080 client area (see THE WINDOW), then the foreground.
         Returns the line bootstrap logs: "roblox window: client WxH,
-        borderless yes/no", loud when it is still not 1920x1080.
+        borderless yes/no", with NOT in it when it is still not 1920x1080:
+        act/bootstrap.wrong_size stops the start on that word.
 
         THE CLIENT IS CHECKED AFTER EVERY TRY. MEASURED 2026-10-19 (a
         Windows test run): the client was 1920x1009 -- a MAXIMIZED
@@ -347,7 +399,7 @@ class WinSession:
                 f"borderless {'yes' if borderless else 'no'}")
         if size != want:
             line += (f" -- NOT {want[0]}x{want[1]}, every screen box is measured at that size "
-                     f"and will be off; carrying on")
+                     f"and will be off, so the start stops")
             if mon is not None and (mon[2] < self.width or mon[3] < self.height):
                 line += (f" (its monitor is {mon[2]}x{mon[3]}: move Roblox to a monitor of "
                          f"at least {want[0]}x{want[1]} at 100% scaling)")

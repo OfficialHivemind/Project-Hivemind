@@ -126,6 +126,59 @@ def measure(frame) -> dict:
     return found
 
 
+# THE SCREEN CHECK (a start's one line, run_farm). The Honey pill is 294 px
+# wide at UI_SCALE 1 (vision/screenstate HONEY_REGION); a GUI drawn bigger or
+# smaller draws its "Honey" label bigger or smaller by the same share.
+PILL_W = 294
+# ponytail: the label is tried at these few sizes and the best-scoring one
+# names the scale; ASSUMED good enough to tell 100% from 125%/150% display
+# scaling (only 1.0 is measured). A finer search when stage 2 needs a number.
+PILL_SCALES = (0.75, 0.9, 1.0, 1.1, 1.25, 1.5)
+PILL_LEAST = 0.8
+ANCHOR_NAMES = {TOP_LEFT: "Roblox button", TOP: "Honey label", BOTTOM: "hotbar slot 1"}
+
+
+def pill_width(frame) -> int | None:
+    """The Honey pill's width in px, from the size its label is drawn at
+    (PILL_SCALES); None when the label is not seen in the top strip."""
+    import cv2
+    from . import templates
+    tpl = _piece(ANCHOR_PIECES[TOP][0])
+    best, width = PILL_LEAST, None
+    for scale in PILL_SCALES:
+        t = tpl if scale == 1.0 else cv2.resize(tpl, None, fx=scale, fy=scale,
+                                                interpolation=cv2.INTER_AREA)
+        hit = templates.find(frame[:160], t, threshold=best)
+        if hit is not None:
+            best, width = hit.score, int(round(PILL_W * scale))
+    return width
+
+
+def report(frame, found: dict | None = None) -> tuple[bool, str]:
+    """(is the screen as measured?, the start's ONE line about it): frame
+    size, each anchor's offset, the Honey pill's width, then "screen OK" or
+    exactly what is off. Reads only; `found` is `measure`'s answer."""
+    found = offsets(frame) if found is None else found
+    w, h = _size(frame)
+    pill = pill_width(frame)
+    off = [] if (w, h) == (BASE_W, BASE_H) else [f"the picture is {w}x{h}, not {BASE_W}x{BASE_H}"]
+    for anchor, d in found.items():
+        if d is None:
+            off.append(f"the {ANCHOR_NAMES[anchor]} was not found")
+        elif d != (0, 0):
+            off.append(f"the {ANCHOR_NAMES[anchor]} is {d[0]:+d},{d[1]:+d} px from its place")
+    if pill is None:
+        off.append("the Honey pill's label was not found at any size")
+    elif pill != PILL_W:
+        off.append(f"the Honey pill is {pill} px wide, not {PILL_W} (the game's GUI is "
+                   f"drawn at {pill / PILL_W:.0%}: set display scaling to 100%)")
+    anchors = ", ".join(f"{ANCHOR_NAMES[a]} {'not found' if d is None else d}"
+                        for a, d in found.items())
+    return not off, (f"frame {w}x{h}; anchors: {anchors}; Honey pill "
+                     f"{'not found' if pill is None else f'{pill} px'} (expected {PILL_W}); "
+                     + ("screen OK" if not off else "SCREEN OFF: " + "; ".join(off)))
+
+
 def region(frame, r, anchor=TOP_LEFT) -> tuple[int, int, int, int]:
     """An (x, y, w, h) region measured at 1920x1080, in `frame`'s pixels."""
     x, y, rw, rh = r

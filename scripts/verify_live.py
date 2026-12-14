@@ -28,22 +28,19 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
 import cv2
-import numpy as np
 
 from hivemind.act import bootstrap
+from hivemind.act.checkgame import burst_pairs, flow_of
 from hivemind.nav.calibrate import UnusableScene, calibrate
 from hivemind.nav.odometry import WorldOdometer
 from hivemind.nav.walker import Stuck, walk_studs
 from hivemind.vision import digits
 from hivemind.vision import screenstate as ss
-from hivemind.vision.flow import FlowTracker
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = pathlib.Path("/tmp/hivemind-diag/verify")
 CALIB = ROOT / "data/calib/homography.yaml"
 
-BURST_FRAMES = 16
-CHARACTER_BOX = (680, 420, 520, 580)   # zero flow lives here; exclude it
 
 results: list[tuple[str, bool, str]] = []
 
@@ -52,13 +49,6 @@ def check(name: str, ok: bool, detail: str = "") -> bool:
     results.append((name, ok, detail))
     print(f"  {'PASS' if ok else 'FAIL'}  {name:22s} {detail}", flush=True)
     return ok
-
-
-def flow_of(pairs: np.ndarray) -> float:
-    """Median per-point displacement, in pixels. 0 when nothing is tracked."""
-    if len(pairs) == 0:
-        return 0.0
-    return float(np.median(np.linalg.norm(pairs[:, 1, :] - pairs[:, 0, :], axis=1)))
 
 
 def probe_directions(inp, cap) -> dict[str, float]:
@@ -83,41 +73,6 @@ def probe_directions(inp, cap) -> dict[str, float]:
             time.sleep(0.35)
         time.sleep(0.4)
     return found
-
-
-def burst_pairs(inp, cap, key: str, frames: int = BURST_FRAMES) -> np.ndarray:
-    """Hold a key, capture continuously, return consecutive-frame point pairs.
-
-    Consecutive frames rather than first-vs-last: a long hold moves near-field
-    features hundreds of pixels and the tracker loses them. Every pair here
-    spans one frame interval, so they all share the same displacement -- which
-    is exactly what the calibration needs.
-    """
-    tracker = FlowTracker()
-    collected: list[np.ndarray] = []
-    cx, cy, cw, ch = CHARACTER_BOX
-
-    captured = []
-    try:
-        inp.press(key)
-        for _ in range(frames):
-            captured.append(cap.capture())
-            time.sleep(0.03)
-    finally:
-        inp.release(key)
-
-    for index, frame in enumerate(captured):
-        sample = tracker.update(frame)
-        if sample is None or sample.pairs is None or index < 3:
-            continue
-        starts = sample.pairs[:, 0, :]
-        on_character = ((starts[:, 0] >= cx) & (starts[:, 0] < cx + cw)
-                        & (starts[:, 1] >= cy) & (starts[:, 1] < cy + ch))
-        keep = sample.pairs[~on_character]
-        if len(keep):
-            collected.append(keep)
-    time.sleep(0.6)
-    return np.concatenate(collected) if collected else np.empty((0, 2, 2))
 
 
 def main() -> int:

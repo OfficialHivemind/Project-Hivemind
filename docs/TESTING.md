@@ -63,8 +63,11 @@ Please also know:
 - Windows 10 (version 1903 or newer) or Windows 11, 64-bit.
 - A monitor of **1920x1080 or larger**. Every screen position the bot uses is
   measured on a 1920x1080 picture of the game.
-- Display scale (Windows Settings > Display > Scale): **100% is the safest.**
-  Note what yours is when you report.
+- Display scale (Windows Settings > Display > Scale): **set it to 100%** for
+  the monitor Roblox is on. Note what yours is when you report.
+- **The game picture must be exactly 1920x1080.** Hivemind sizes the Roblox
+  window itself; if it still comes out another size, Start stops and says the
+  size it got.
 - **Roblox installed from roblox.com**, not from the Microsoft Store.
   Hivemind finds Roblox through the `roblox://` link handler and the
   `Roblox\Versions` folder that the roblox.com installer sets up.
@@ -74,10 +77,13 @@ Please also know:
 
 **Linux**
 
-- **A Wayland desktop session** (KDE Plasma, GNOME, Hyprland, Sway...).
-  X11 cannot work: pick the Wayland session at your login screen.
-- **Hyprland 0.56 or newer.** Your own desktop stays as it is; Hyprland only
-  runs inside a window, where the game plays.
+- **Any desktop, Wayland or X11.** The game runs out of sight inside labwc
+  (in your distro's packages) and you watch it in Hivemind's live view. So
+  far only Arch with KDE Plasma has been tried; tell us yours.
+- **Room for a 1920x1080 window.** The game picture must be exactly
+  1920x1080; a smaller screen is untested.
+- **KDE Plasma (Wayland) with Hyprland 0.56 or newer** gets a Hyprland
+  window with the game in it instead, as before.
 - **Sober** (the Roblox app for Linux) from Flathub. The first-run window can
   install it for you (about 1 GB the first time).
 - **Python 3.12 or newer** (`hivemind doctor` checks it).
@@ -96,7 +102,10 @@ Please also know:
   others. It is only read from the screen, never typed.
 - **A private server is best.**
   - Linux joins **your own private server** through the game's Servers tab.
-    No private server? Settings > Server has other choices.
+    No private server? Set Settings > Server > "Which server Start joins" to
+    **"a public server"**. The other choices there (a share link, a named
+    server) do not get in on Linux yet. On a public server other players are
+    around, and if no hive is free the bot stops and says so.
   - Windows joins by **share link**: in Roblox, open Servers, your server,
     Configure, and copy its share link. Paste it in Settings > Server >
     "Share link to join", and **check that "Which server Start joins" on the
@@ -106,13 +115,28 @@ Please also know:
     Swarm server. One more check: "Private server share link" and "Follow a
     friend in" (type them in the search box) are used before all of this,
     so leave them empty unless you mean to use them.
-- **Leave Roblox's controls at their defaults.** The bot presses the standard
+- **Set these in Roblox's own Settings** (Esc in the game, then Settings):
+  - **Shift Lock Switch: On.** The bot presses Shift to lock the camera on
+    its walks; with the switch off it walks the wrong way, so Start refuses.
+  - **Graphics Mode: Manual, Graphics Quality: 10** (the slider all the way
+    up). Every screen read was measured at 10.
+  - **Camera Mode and Movement Mode: Default.** Text size: Medium.
+  - **Language: English.** The bot reads the game's words off the screen.
+  - **Linux: the Roblox app's theme must be Light** (the app's Settings >
+    Theme). On the dark theme the bot never sees the app's home page and the
+    start ends with "app never reached home".
+
+  On Linux, "Fix the game's settings for the bot" (Settings, on by default)
+  sets Shift Lock Switch, Camera Mode, Movement Mode and Text Size for you
+  while the game is closed. Graphics, language and theme are yours to set.
+- **Leave Roblox's keybinds at their defaults.** The bot presses the standard
   keys (W A S D, Space, E, Shift for shift lock, `,` and `.` to turn the
   camera, Page Up and Page Down). Changed keybinds, other screen sizes and
   other UI scales are not supported yet.
-- **Leave the camera to the bot.** Keep shift lock **off**: the bot assumes
-  it starts off and cannot see it, so it will not fix a shift lock you left
-  on. The "Zoom out while farming" and "Tilt
+- **Leave the camera to the bot.** Do not leave the camera **locked** when you
+  hand over (the Shift Lock Switch setting stays On, the lock itself off):
+  the bot assumes it starts unlocked and cannot see it, so it will not undo a
+  lock you left on. The "Zoom out while farming" and "Tilt
   camera down while farming" settings are best left at 0 for now.
 - **Close your own games first.** "Pause while you play a game" is on by
   default: if you start a Steam game, Minecraft, your own Roblox or (on
@@ -167,10 +191,7 @@ short:
   into `~/.local/share/hivemind`, adds a `hivemind` command and a menu entry,
   and **never uses sudo**. If something is missing it prints one command for
   you to run yourself.
-- **Ubuntu, Mint and Debian:** not ready yet: the Hyprland in their
-  repositories is too old, so `./install.sh` stops and installs nothing.
-  Install 0.56 or newer from the Hyprland wiki (then `./install.sh --force`),
-  or use Nix.
+- **Ubuntu, Mint and Debian:** `./install.sh` too. Not tried by anyone yet.
 
 Then run **`hivemind doctor`** (or "Check this PC" from the menu entry). It
 checks every requirement and prints the fix for your distro. Fix every ✗
@@ -190,14 +211,16 @@ through three steps (about five minutes):
 2. **Log in to Roblox.** Press Open Roblox. Roblox opens in Hivemind's own
    game window and its picture appears in the setup window: click the picture
    and log in as usual, then press **Done, I'm logged in**. You type your
-   password into Roblox yourself; your login stays saved in Sober.
+   password into Roblox yourself; your login stays saved in Sober. While you
+   are there, set the Roblox app's theme to **Light** and its language to
+   **English** (see [Your game and account](#your-game-and-account)).
 3. **Start.** Hivemind checks that everything is in place, then starts.
 
 Until every check has passed once, Hivemind shows the first-run check when it
 opens. Want to look around with no game? `hivemind demo` opens the window with
 recorded demo data.
 
-When it plays: a Hyprland window opens, Sober starts, and the bot joins and
+When it plays: Sober starts out of sight (on KDE with Hyprland, in a Hyprland window), and the bot joins and
 walks to its field. **Don't click into that window while it plays**: your
 clicks then go to the game. On desktops other than KDE, **don't minimise it**
 either (a minimised window sends no pictures, and the bot loses sight).
@@ -208,7 +231,9 @@ There is **no setup window on Windows yet**. Today:
 
 1. The installer has already written the safe settings (below).
 2. Sign in to Roblox yourself, the way you always do. Open Bee Swarm once by
-   hand, then **close Roblox**: Hivemind opens its own, and a Roblox you
+   hand, set Roblox's Settings as listed under
+   [Your game and account](#your-game-and-account) (Shift Lock Switch On,
+   Graphics Quality 10, English), then **close Roblox**: Hivemind opens its own, and a Roblox you
    opened yourself counts as you playing (so the bot pauses for it).
 3. Open Hivemind. Paste your private server's share link in
    **Settings > Server**, check that "Which server Start joins" reads
@@ -345,13 +370,22 @@ replace each secret.
   it. Using the PC beside the bot is planned (roadmap RL6j).
 - **Windows joins by share link, or a public server.** Whether the share link
   gets into your server on every PC is not proven yet: please report it either
-  way.
+  way. If the link does not join, the bot stops and says "your share link did
+  not join: copy a new one from Roblox"; it does not go to a public server
+  on its own. To use a public server, pick "a public server" in Settings >
+  Server.
+- **Test your setup first.** "Test my setup" beside Start (or
+  `hivemind check-game` on Linux) opens the game for a minute, checks the
+  picture's size, reads Honey and Pollen, takes one short step, lets go of
+  every key and closes the game. Each step says PASS or FAIL; a FAIL makes a
+  debug bundle to send. Not yet tried on a tester's PC: tell us what it said.
 - **No setup window on Windows yet**, and the PC check (`hivemind doctor`) is
   Linux only.
-- **Only 1920x1080 is measured.** Other screen sizes, UI scales and keybinds
-  are not supported yet. A screen smaller than 1920x1080 (a laptop, a Steam
+- **Only 1920x1080 is measured.** Start stops when the game picture is any
+  other size. Other screen sizes, UI scales and keybinds are not supported yet. A screen smaller than 1920x1080 (a laptop, a Steam
   Deck) is untested on Linux.
-- **Linux: X11 cannot work**, and NVIDIA graphics are untested.
+- **Linux: only Arch with KDE Plasma has been tried.** Other distros and
+  desktops use labwc and should work; NVIDIA graphics are untested.
 - **Joining a friend's server by name only watches for now** (it logs what it
   would do and does not click).
 - **No macOS yet** (roadmap RL7).

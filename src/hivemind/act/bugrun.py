@@ -754,6 +754,24 @@ class KillLog:
                 f"{runs} run(s) on record in {self.path.name}")
 
 
+def with_respawn_bonus(book: Book, percent) -> Book:
+    """`book` with every mob back `percent` % sooner: the player's own
+    "Monster Respawn Time" bonus (gifted Vicious Bee, badges, beequips), which
+    the game shows in its stats and the bot cannot read. 0 = the wiki's times.
+    (VIEWER Inokiee, Discord 2 Nov: "an option to add how much mob cd
+    percentage".) Clamped to 0-90."""
+    from dataclasses import replace
+    try:
+        cut = min(90.0, max(0.0, float(percent or 0)))
+    except (TypeError, ValueError):
+        cut = 0.0
+    if not cut:
+        return book
+    return Book(mobs={slug: replace(mob, respawn_seconds=mob.respawn_seconds * (1 - cut / 100))
+                      for slug, mob in book.mobs.items()},
+                profiles=book.profiles)
+
+
 def due_mobs(book: Book, log: KillLog, settings, where: str,
              now: float | None = None, quest=None) -> tuple:
     """The mobs living in `where` that a run may go for (`wanted`: switched

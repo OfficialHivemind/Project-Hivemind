@@ -6,7 +6,8 @@ and `make check` runs `python -m hivemind.cli.main doctor` -- and the module was
 never written, so all three ended in ModuleNotFoundError. Adding it here makes
 the already-installed command work without a reinstall.
 
-One command, because there is one: `doctor`. The GUI starts with
+`doctor` checks the PC; `check-game` (act/checkgame) opens the game once and
+tests that it can be seen and controlled. The GUI starts with
 `python -m hivemind.gui.app` and the bot with `scripts/overnight.sh`; neither is
 offered here, so nothing listed can fail to exist.
 """
@@ -14,7 +15,9 @@ from __future__ import annotations
 
 import sys
 
-COMMANDS = {"doctor": "check every dependency, protocol and calibration file"}
+COMMANDS = {"doctor": "check every dependency, protocol and calibration file",
+            "check-game": "open the game once and test that Hivemind can see and "
+                          "control it (no farming)"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,10 +26,13 @@ def main(argv: list[str] | None = None) -> int:
     if command == "doctor":
         from .doctor import main as doctor
         return doctor(args[1:])
+    if command == "check-game" and not args[1:]:   # `check-game --help` must not open the game
+        from ..act.checkgame import run
+        return run()
     print("usage: hivemind [command]\n")
     for name, what in COMMANDS.items():
-        print(f"  {name:10s} {what}")
-    return 0 if command in ("-h", "--help", "help") else 2
+        print(f"  {name:11s} {what}")
+    return 0 if {"-h", "--help", "help"} & set(args) else 2
 
 
 if __name__ == "__main__":

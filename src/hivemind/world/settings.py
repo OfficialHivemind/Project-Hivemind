@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -380,6 +381,7 @@ BOUNDS = {
     "gather.chase_confidence": (30, 95, None),
     "move.hive_slot": (0, 6, None),
     "hive.grind_slot": (0, 50, None),
+    "hive.bees": (0, 50, None),
     "hive.grind_max_honey": (0, 2_000_000_000, 10_000_000),
     "goals.stop_honey_m": (0, 2_000_000_000, 10),
     "hive.grind_max_jellies": (0, 1000, None),
@@ -397,6 +399,7 @@ BOUNDS = {
     "economy.tickets.keep": (0, 100_000, None),
     "economy.honey_keep": (0, 1_000_000_000_000, None),
     "combat.retreat_health": (0, 100, None),
+    "combat.mob_respawn_bonus": (0, 90, None),
     "storage.retention_gb": (0, 10_000, None),
 }
 
@@ -499,6 +502,7 @@ READ_AT_EVERY_USE = {
     "economy.honeystorm", "economy.sticker_printer",   # X4/X3 run_farm x_errands_look
     "gather.chase_confidence", "account.username",
     "combat.bug_runs", "combat.bug_worth_it", "combat.bug_run_seconds",
+    "combat.mob_respawn_bonus",   # act/bugrun.with_respawn_bonus, at run_farm's load
     "combat.ant_challenge",
     "combat.bug_loot", "combat.loot_by_sight", "combat.retreat_health",
     "learn.token_school", "learn.loot_capture",
@@ -507,7 +511,7 @@ READ_AT_EVERY_USE = {
     "goals.order", "goals.have", "goals.owned", "goals.read_inventory",
     "progression.hive", "gather.stay_in_field", "quests.scroll", "move.glide_scale",
     "move.glide_side_scale", "move.home_glide_at_base", "gather.leave_at_empty_bag",
-    "perf.feed_by_ocr", "move.home_by_whirligig", "hive.read_bees",
+    "perf.feed_by_ocr", "move.home_by_whirligig", "hive.read_bees", "hive.bees",
     "hive.follow_plan", "hive.new_bees",
     "hive.grind_basic", "hive.grind_slot", "hive.grind_max_honey", "hive.grind_max_jellies",
     "gather.micro_convert", "gather.follow_boost", "boost.keeper", "gather.rotate_camera",
@@ -905,7 +909,7 @@ NOT_IN_PRESETS = frozenset({
     "account.join_last_server", "server.join", "server.link", "server.name",
     # what that account owns or where it stands
     "move.hive_slot", "move.walkspeed", "gather.sprinklers", "goals.have",
-    "goals.owned", "hive.grind_slot",
+    "goals.owned", "hive.grind_slot", "hive.bees", "move.has_glider",
     # the streamer's own channels, chat file (a path) and private words
     "stream.twitch_channel", "stream.youtube_channel", "stream.chat_file",
     "stream.private_words",
@@ -990,7 +994,13 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "and bug runs there are reached by the red cannon's flight instead of a long "
          "walk. After a flight misses, the bot walks for a while before it "
          "tries the cannon again. Off: every field is walked to. The way home "
-         "is always on foot."),
+         "is always on foot. It only flies while 'I own a Parachute or "
+         "Glider' is ticked."),
+        ("move.has_glider", "I own a Parachute or Glider", "bool", False,
+         "Tick this once you own a Parachute or a Glider. A cannon flight "
+         "opens it in the air to land in the field; without one the "
+         "character lands somewhere else. While this is unticked the bot "
+         "walks to every field, whatever the red cannon switch says."),
         # THE OLD HELP, KEPT AS ITS EVIDENCE (plain-words pass 2026-10-21):
         # A common pro gather view: PageUp once for a blue hive, twice for a
         # red one -- a more top-down camera that shows the field around the
@@ -1582,6 +1592,11 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "mid-game hive almost no field passes, so with this on most runs are "
          "for quests. Off: it hunts every mob switched on below, whatever it "
          "costs."),
+        ("combat.mob_respawn_bonus", "Bug runs: your mob respawn bonus (%)", "int", 0,
+         "How much sooner mobs come back for you: the 'Monster Respawn Time' "
+         "figure in the game's own stats (a gifted Vicious Bee, badges and "
+         "beequips give it). 0 = none. With 15 here a Ladybug's 5.5 minutes "
+         "becomes about 4.7, and the bot goes back that much sooner."),
         ("combat.bug_run_seconds", "Bug runs: longest one run may take (s)",
          "int", 150,
          "The planned length of one run from leaving the pad, the respawn "
@@ -1789,10 +1804,9 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "default) never stops for honey. Testing: for now it only says in "
          "the log that it would stop."),
         ("goals.order", "Gear to work towards, in order", "text", "",
-         "Empty means the built-in order: Porcelain Dipper, Porcelain "
-         "Port-O-Hive, Honey Mask, Bubble Mask, Honeycomb Belt, Cobalt Guard, "
-         "hive slots up to 42, Diamond Mask, Crimson Guard, then more hive "
-         "slots. Type names separated by commas to change it; one left out is "
+         "Empty means the built-in order: the next hive slot, then whatever "
+         "the progression plan for your account says comes next. "
+         "Type names separated by commas to change it; one left out is "
          "dropped. The bot saves honey for the next one, visits the quest "
          "givers whose quests pay its missing materials first, and says so "
          "in the log (and on Telegram) when it is affordable. It buys one "
@@ -1831,6 +1845,12 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
         # against the blue guide (its stage, the comp, the bees it says never
         # to run, what Royal Jelly may go on) and the bee gates use the count.
         # The pages are kept in var/beemenu/.
+        ("hive.bees", "How many bees do you have? 0 = not sure", "int", 0,
+         "The number of bees in your hive: open the bee menu in the game and "
+         "read 'You Have N Bees'. Fields need a number of bees to enter, and "
+         "the bot only goes to fields it knows you can enter. Left at 0 it "
+         "farms the five starter fields until it learns your count another "
+         "way. Raise it when you hatch more bees."),
         ("hive.read_bees", "Read the hive from the bee menu", "bool", False,
          "Opens the bee menu every few hours to count your bees. It does this "
          "on the hive pad with an empty bag, reads how many of each bee you "
@@ -1912,7 +1932,11 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
     # goals are planned: the stage the bot reads the account to be at, and
     # the next goals after their own list.
     ("Progression", [
-        ("progression.hive", "Hive colour for progression", "choice", "blue",
+        ("progression.hive", "Hive colour for progression", "choice", "not sure",
+         "Your hive's colour. 'not sure' (also for a mixed hive) follows the "
+         "blue plan and treats every field colour the same; blue or red "
+         "also makes the bot prefer fields of that colour, and Royal Jelly "
+         "is only rolled by the guide for a blue hive. "
          "Which researched plan the bot follows after your own goal list, "
          "fresh account to endgame, with a source for every step. It reads "
          "where your account is (bees, honey, "
@@ -1920,7 +1944,7 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "after yours, marked 'from the Blue progression'. It never buys one "
          "of them itself. Every guide says to play blue until the Supreme Star "
          "Amulet; red and white are endgame switches.",
-         ["blue", "red", "white"]),
+         ["not sure", "blue", "red", "white"]),
         # ROADMAP G10 (a community idea, 22 Oct): brain/progression.customise
         ("progression.plan", "Your own progression route", "text", "",
          "The name of your own route file in the 'progression' folder beside "
@@ -2099,9 +2123,12 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "name to join' (look-only for now: it says which row it would join "
          "and joins your own). follow me: the server you "
          "were last in, e.g. one you moved to during Take Over -- public "
-         "servers only; a private one gets your own. Every fallback says why "
-         "in the run log.",
-         ["my private server", "this share link", "a named server", "follow me"]),
+         "servers only; a private one gets your own. a public server: any "
+         "public Bee Swarm server, for an account with no private server "
+         "(other players are there, and a free hive is not certain). Every "
+         "fallback says why in the run log.",
+         ["my private server", "this share link", "a named server", "follow me",
+          "a public server"]),
         ("server.link", "Share link to join", "text", "",
          "The server's share link (https://www.roblox.com/share?code=...&"
          "type=Server), for 'this share link'. A secret: kept in secrets.env "
@@ -2175,12 +2202,16 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "Java and your own Roblox are always caught; add e.g. "
          "a launcher's client process."),
         # ROADMAP gameprefs: platform/gameprefs, read once a start (run_farm)
-        ("guard.fix_game_settings", "Fix the game's settings for the bot", "bool", False,
+        ("guard.fix_game_settings", "Fix the game's settings for the bot", "bool",
+         os.name != "nt",
          "Every start checks the game's own settings (Shift Lock Switch, Camera "
          "Mode, Movement Mode, Text Size...) and says in the log which are wrong "
-         "and how to fix them. On: it also sets the wrong ones right itself, but "
-         "only while the game is closed, and keeps a copy of the old file beside "
-         "it. Never the frame rate or graphics level. Linux only for now."),
+         "and how to fix them. A wrong one that breaks the bot (Shift Lock "
+         "Switch off, Camera Mode, Click to Move) stops the start until it is "
+         "fixed. On: it also sets the wrong ones right itself, but only while "
+         "the game is closed, and keeps a copy of the old file beside it. Never "
+         "the frame rate or graphics level. Linux only for now: on Windows, "
+         "change them in Roblox's Settings yourself."),
     ]),
     ("Performance", [
         ("perf.capture_fps", "Capture rate (fps)", "int", 30,
@@ -2249,10 +2280,10 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
         # $HIVEMIND_LABWC or `labwc` on PATH. You see the game only in the
         # live view; Take over makes it clickable (the first-run window logs
         # in to Roblox there).
-        ("platform.compositor", "Hidden game screen (experts)", "choice", "hyprland",
-         "Linux only: how the game runs out of sight. Leave it as it is; "
-         "'labwc' is experimental.",
-         ["hyprland", "labwc"]),
+        ("platform.compositor", "Hidden game screen (experts)", "choice", "auto",
+         "Linux only: how the game runs out of sight. Leave it on 'auto': "
+         "Hyprland where this PC has a new enough one, labwc everywhere else.",
+         ["auto", "hyprland", "labwc"]),
         ("perf.record", "Record frames for debugging", "bool", False,
          "Not built yet: this switch does nothing. When something goes wrong "
          "the bot already saves the frames before it."),
@@ -2662,6 +2693,19 @@ U15B_WAS: dict[str, Any] = {
 }
 
 
+# THE "ANY ACCOUNT" DEFAULTS: keys whose shipped default assumed one
+# particular account, with what the bot did BEFORE (a blue hive, cannon
+# flights without asking about a glider, a fixed gear list as the goal
+# order). tools/pin_owner_settings.py pins these too, so an install that
+# relied on the old behaviour keeps it.
+ACCOUNT_WAS: dict[str, Any] = {
+    "progression.hive": "blue", "move.has_glider": True,
+    "goals.order": ("porcelain_dipper, porcelain_port_o_hive, honey_mask, "
+                    "bubble_mask, honeycomb_belt, cobalt_guard, hive_slot<=42, "
+                    "diamond_mask, crimson_guard, hive_slot<=45, hive_slot"),
+}
+
+
 # U12, ENABLE/DISABLE EVERYTHING (a tester's idea): every
 # errand and behaviour with its own on/off, on one page (Settings > Features,
 # gui/shell). ONE LIST: the page draws it and tests/unit/test_settings_effect
@@ -2836,6 +2880,7 @@ FEATURE_EXCLUDED = {
        for k in ("combat.mobs", "quests.science", "economy.nectar_vials",
                  "move.open_loop", "move.reset_to_start")},
     "economy.wind_shrine": "unreachable: there is no route to the shrine",
+    "move.has_glider": "a fact about the account, not a feature to switch",
     "eggs.save_diamond": "a safeguard: off lets it do MORE (hatch Diamond Eggs)",
     "combat.bug_worth_it": "a safeguard: off sends MORE bug runs",
     "planner.errand_profit": "the ORDER errands run in; both values are a full order",
@@ -2877,6 +2922,8 @@ SEARCH_WORDS = {
     "perf.vlm": "gpu graphics card vram memory ram performance ai",
     "perf.feed_by_ocr": "gpu graphics card performance",
     "move.walkspeed": "hasty speed movespeed",
+    "move.has_glider": "cannon fly flight parachute glider",
+    "hive.bees": "bee count number of bees fields locked",
     "safety.max_session_h": "afk overnight time limit",
     "safety.jitter": "safe timing",
     "safety.never_chat": "safe",

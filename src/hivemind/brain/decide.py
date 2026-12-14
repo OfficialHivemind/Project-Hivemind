@@ -305,6 +305,17 @@ COLOUR_BONUS = 1.25
 # blue, blue fields get better and white ones do not. It is deliberately
 # visible in every score's reason so the trade is theirs to see.
 COLOUR_WORTH = {"blue": 1.0, "red": 0.35, "white": 0.15}
+# A RED HIVE is the mirror of it. White, mixed or not known: no table, so no
+# colour weighting at all (`worth_for` None).
+COLOUR_WORTH_BY_HIVE = {"blue": COLOUR_WORTH,
+                        "red": {"red": 1.0, "blue": 0.35, "white": 0.15}}
+
+
+def worth_for(hive: str | None) -> dict | None:
+    """The worth table for a hive colour, None for no colour weighting."""
+    return COLOUR_WORTH_BY_HIVE.get(str(hive or "").lower())
+
+
 # How hard the preference bites. 0 is "ignore colour", 1 is "score a field on
 # its usable share alone". Half way: a field of pure usable pollen keeps its
 # rate, and a field of pure white keeps 57% of it.
@@ -816,6 +827,9 @@ class Planner:
         # from the menu's header (act/beemenu.count_for_gates) or None. Set by
         # the caller; None leaves `bees_at_least` to the fields gathered.
         self.bees_read = None
+        # The hive's colour worth table (`worth_for`); None = no colour
+        # weighting. Set by the caller from the hive colour setting.
+        self.colour_table = COLOUR_WORTH
 
     def _trips_for(self, name: str) -> dict | None:
         """This field's ledger totals, as read at the top of `rank`."""
@@ -1338,7 +1352,8 @@ class Planner:
             # the same rate as anyone's. It is a preference for the hive
             # being BUILT -- see COLOUR_WORTH -- and it is said out loud in
             # every score so the trade stays visible.
-            usable = colour_worth(getattr(note, "petals", None))
+            usable = (colour_worth(getattr(note, "petals", None), self.colour_table)
+                      if self.colour_table else None)
             if usable is not None and COLOUR_WEIGHT > 0:
                 keep = (1.0 - COLOUR_WEIGHT) + COLOUR_WEIGHT * usable
                 score *= keep

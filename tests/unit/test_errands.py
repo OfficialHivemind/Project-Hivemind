@@ -339,3 +339,15 @@ def test_a_priced_wait_walks_away_and_its_shadow_only_says_so():
                wait_verdict=lambda left: f"errands would: walk away ({left:.0f}s)")
     assert "errands would: walk away (286s)" in notes
     assert any("waiting here" in n for n in notes)
+
+
+def test_full_said_only_after_the_press_is_a_full_machine_not_a_use():
+    # 2026-12-13: the dispenser names itself, is pressed, then says it is full.
+    ants = Errand(name="ant_pass", expect=("use the free ant pass dispenser",),
+                  every_hours=2.0, full=("you already have 10 or more ant passes",))
+    out = run_errand(ants, walk=lambda: True, frames=frames,
+                     read_text=says("Use the Free Ant Pass Dispenser",
+                                    "You Already Have 10 or More Ant Passes"),
+                     vin=Presser(), press=True, sleep=lambda s: None)
+    assert out.full and not out.used
+    assert out.cooling == 2 * 3600.0

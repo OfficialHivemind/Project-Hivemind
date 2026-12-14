@@ -19,17 +19,17 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
+                               QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout,
+                               QWidget)
 
 from . import theme
 from .panels.liveview import LiveView
-from ..telemetry.events import Action, Command, Log, StatusUpdate
+from ..telemetry.events import Log, StatusUpdate
 
 SOBER = "org.vinegarhq.Sober"
 FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
@@ -37,11 +37,13 @@ REMOTES = ["flatpak", "remotes", "--user", "--columns=name"]
 REMOTE_ADD = ["flatpak", "remote-add", "--user", "--if-not-exists", "flathub", FLATHUB]
 INSTALL = ["flatpak", "install", "--user", "-y", "flathub", SOBER]
 LISTED = ["flatpak", "list", "--app", "--columns=application"]
-LOGIN = [sys.executable, "-m", "hivemind.act.login"]
-SRC = Path(__file__).resolve().parents[2]          # the `hivemind` package's parent
-# How long Done waits for the login to end Sober and its compositor itself
-# before it is sent SIGTERM (which still closes them: act/login's finally).
-DONE_GRACE_MS = 15000
+# THE LOGIN IS SOBER ON THE USER'S OWN DESKTOP, not in the bot's hidden
+# session through the live view (act/login, built 19 Oct, never run with the
+# real game). A Sober that never ran opens its own "Welcome" window with terms
+# to accept and Roblox's login behind it (REL-F, seen 2026-12-09); those are
+# the person's to read and click, on a screen they can see. The login is saved
+# in Sober's own data, which the bot's Sober shares.
+OPEN_SOBER = ["flatpak", "run", "--user", SOBER]
 # THE ACCOUNT RISK, said plainly here and on the Safety card (gui/shell;
 # usability triage 2026-10-26 #8 found no ban/rules warning in the app; this
 # adds it).
@@ -156,6 +158,72 @@ class Step(QFrame):
         self.status.setVisible(bool(self.status.text()))
 
 
+# WHAT ONLY THE PLAYER KNOWS ABOUT THEIR ACCOUNT, asked once here (and on
+# Windows, gui/wincheck): nothing reads these off the screen on a fresh
+# install, and each one wrong sends the character to the wrong place.
+# (setting, label, words)
+ACCOUNT = [
+    ("move.walkspeed", "Your walking speed",
+     "28 is the game's base speed. Add the bonus your gear gives. If you are "
+     "not sure, leave 28."),
+    ("hive.bees", "How many bees do you have?",
+     "0 = not sure. The bee menu says 'You Have N Bees'. The bot only goes to "
+     "fields it knows you have enough bees for."),
+    ("move.has_glider", "I own a Parachute or Glider",
+     "Leave this unticked if you own neither: the bot then walks to every "
+     "field instead of flying by cannon."),
+]
+
+
+class AccountBox(QFrame):
+    """The ACCOUNT questions, each saved as it is changed through the main
+    window's settings (`settings.set_value`, the one way to save). Without
+    one (a test's stand-in window) it shows the defaults and saves nothing."""
+
+    def __init__(self, settings=None):
+        super().__init__()
+        from ..world.settings import defaults
+        self.setObjectName("Panel")
+        self.settings = settings
+        values = {**defaults(), **(getattr(settings, "values", None) or {})}
+        box = QVBoxLayout(self)
+        box.setContentsMargins(16, 12, 16, 12)
+        box.setSpacing(4)
+        title = QLabel("About your account")
+        title.setStyleSheet("font-size: 15px; font-weight: 700;")
+        box.addWidget(title)
+        self.inputs: dict = {}
+        for key, label, words in ACCOUNT:
+            row = QHBoxLayout()
+            value = values[key]
+            if isinstance(value, bool):
+                w = QCheckBox(label)
+                w.setChecked(value)
+                w.toggled.connect(lambda v, k=key: self._save(k, bool(v)))
+                row.addWidget(w)
+            else:
+                row.addWidget(QLabel(label))
+                # the widget by the SETTING's type: the loader keeps a whole
+                # number typed for a float setting as an int
+                whole = isinstance(defaults()[key], int)
+                w = QSpinBox() if whole else QDoubleSpinBox()
+                w.setRange(0, 50) if whole else w.setRange(10.0, 100.0)
+                w.setValue(value if whole else float(value))
+                w.valueChanged.connect(lambda v, k=key: self._save(k, v))
+                row.addWidget(w)
+            row.addStretch(1)
+            box.addLayout(row)
+            hint = QLabel(words)
+            hint.setWordWrap(True)
+            hint.setStyleSheet(f"color: {theme.S_DIM}; font-size: 12px;")
+            box.addWidget(hint)
+            self.inputs[key] = w
+
+    def _save(self, key: str, value) -> None:
+        if self.settings is not None:
+            self.settings.set_value(key, value)
+
+
 class FirstRunWindow(QWidget):
     """The three steps. `window` is the main window: its bridge carries the
     login's picture and the owner's input, its live view is mirrored here,
@@ -180,7 +248,7 @@ class FirstRunWindow(QWidget):
         self.setWindowTitle("Set up Hivemind")
         self.setObjectName("FirstRun")
         self.setStyleSheet(theme.SHELL + f"QWidget#FirstRun {{ background: {theme.S_BG}; }}")
-        self.resize(780, 470)
+        self.resize(780, 700)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 22, 26, 22)
         outer.setSpacing(12)
@@ -198,14 +266,17 @@ class FirstRunWindow(QWidget):
                             "just for your user.", "Install Sober")
         self.install.button.clicked.connect(self.install_sober)
         self.signin = Step(2, "Log in to Roblox",
-                           "Press Open Roblox. Log in as usual. When you see the Roblox "
-                           "home, press Done, I'm logged in.", "Open Roblox")
+                           "Press Open Roblox: Sober opens on your desktop. Accept its "
+                           "welcome screen and log in as usual. In the Roblox app's "
+                           "Settings pick the Light theme and English. When you see "
+                           "the Roblox home, press Done, I'm logged in.", "Open Roblox")
         self.signin.button.clicked.connect(self.login_clicked)
         self.start = Step(3, "Start",
                           "Hivemind checks that everything is in place, then starts "
                           "playing.", "Check and start")
         self.start.button.clicked.connect(self.check_and_start)
-        for step in (self.install, self.signin, self.start):
+        self.account = AccountBox(getattr(window, "settings", None))
+        for step in (self.install, self.signin, self.account, self.start):
             outer.addWidget(step)
 
         # THE GAME, for step 2: the main window's picture, and this one takes
@@ -311,29 +382,22 @@ class FirstRunWindow(QWidget):
             self.login_done()
 
     def open_roblox(self) -> None:
-        env = {"PYTHONPATH": os.pathsep.join(
-            p for p in (str(SRC), os.environ.get("PYTHONPATH", "")) if p)}
-        self.say("Opening Roblox in Hivemind's own game session…")
-        self.login = self._spawn(LOGIN, env)
+        self.say("Opening Sober on your desktop…")
+        self.login = self._spawn(OPEN_SOBER)
         if self.login is None:
             return
         self.login.done.connect(self._login_ended)
-        self.view.setVisible(True)
-        self.resize(self.width(), max(self.height(), 960))
-        self.signin.set_state("busy", "Opening Roblox… the picture appears below in "
-                                      "about ten seconds.")
+        self.signin.set_state("busy", "Sober is open on your desktop: log in there, "
+                                      "then press Done (or just close Sober).")
         self.signin.button.setText("Done, I'm logged in")
         self.start.set_state("todo")
         self.start.button.setEnabled(False)          # the game runs once: Done first
 
     def login_done(self) -> None:
-        """Ask the login to end Sober itself; SIGTERM if it has not soon."""
-        self.view.set_take_control(False)
-        self.window.bridge.send(Command(action=Action.STOP, reason="the login is done"))
+        """Close the Sober this window opened (SIGTERM to `flatpak run`)."""
         self.signin.status.setText("Closing Roblox…")
         self.signin.button.setEnabled(False)
-        login = self.login
-        QTimer.singleShot(DONE_GRACE_MS, lambda: login.running() and login.stop())
+        self.login.stop()
 
     def _login_ended(self, code: int) -> None:
         self.view.set_take_control(False)
@@ -388,6 +452,5 @@ class FirstRunWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self.view.set_take_control(False)
-        if self.login is not None and self.login.running():
-            self.window.bridge.send(Command(action=Action.STOP, reason="set-up closed"))
+        # Sober on their desktop is theirs: closing this window leaves it open.
         super().closeEvent(event)
