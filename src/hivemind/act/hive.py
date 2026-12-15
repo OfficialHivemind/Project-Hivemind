@@ -1413,6 +1413,70 @@ def hive_bearing(frame: np.ndarray) -> tuple[int, int]:
     return (int(np.median(xs)) - frame.shape[1] // 2, int(len(xs)))
 
 
+# OTHER PLAYERS' HIVES ARE FULL OF BEES. MEASURED 2026-12-15 on the alt account
+# on a public server (var/routes/attempt-27): the walk home ended beside the
+# ramp with the hive row filling the screen, and `hive_bearing` read 1,591 to
+# 2,397 px -- a filled hive is honeycomb broken into hexagon outlines round
+# each bee's cell, and no one blob of it reaches the top of the world. On the
+# owner's private server, every other pad empty, the same spot read 28,449 to
+# 84,539. So a public server's walk home always said "the hive row is not in
+# view" and gave up, 3 trips of 3. Counted on the same frames, in the top half
+# of the world: 28 to 35 yellow blobs of a hexagon cell's size and 21,931 to
+# 33,316 yellow px; where a walk home ended away from the row (Black Bear's
+# corner, the hive's back: 16 Windows frames) at most 4 cells and 8,863 px.
+# A FIELD'S FLAT YELLOW WALL IS NOT THE HONEYCOMB. MEASURED 2026-12-15 on the
+# alt: homing by sight walked from Sunflower into the field's own boundary wall
+# (393,193 px of yellow, under FLAT_WALL_YELLOW) with flowers underfoot, called
+# it the hive row, and strafed along it for 45 s. Edge pixels inside the yellow,
+# per thousand yellow px: flat walls 4.5 to 19.4 (21 frames, the homing and the
+# route legs against Sunflower's wall); the hive row 26.2 to 107 empty (14
+# frames, private server and Windows) and 347 to 490 filled (public server).
+HONEYCOMB_EDGES_MIN = 23.0
+
+
+def yellow_edges(frame: np.ndarray) -> float | None:
+    """Edge pixels per thousand of the honeycomb-coloured pixels in the world
+    crop, or None when there are too few of them to say."""
+    import cv2
+    from ..vision.notice import HIVE_YELLOW
+    if frame is None or frame.size == 0:
+        return None
+    lo, hi = HIVE_YELLOW
+    mask = cv2.inRange(cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2HSV),
+                       np.array(lo), np.array(hi))
+    mask[:WORLD_TOP, :] = 0
+    mask[WORLD_BOTTOM:, :] = 0
+    area = int(cv2.countNonZero(mask))
+    if area < 20_000:
+        return None
+    edges = cv2.Canny(cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2GRAY), 60, 150)
+    near = cv2.dilate(mask, np.ones((9, 9), np.uint8))
+    return 1000.0 * int(cv2.countNonZero(edges & near)) / area
+
+
+FILLED_CELL_AREA = (150, 20_000)      # px, one honeycomb cell's outline or face
+FILLED_CELLS_MIN = 20
+FILLED_YELLOW_MIN = 15_000
+
+
+def filled_hive_in_view(frame: np.ndarray) -> tuple[bool, int, int]:
+    """(a filled hive row is in view, cells, yellow px) from the top half of
+    the world crop."""
+    import cv2
+    from ..vision.notice import HIVE_YELLOW
+    if frame is None or frame.size == 0:
+        return (False, 0, 0)
+    lo, hi = HIVE_YELLOW
+    mask = cv2.inRange(cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2HSV),
+                       np.array(lo), np.array(hi))
+    top = mask[WORLD_TOP:WORLD_TOP + (WORLD_BOTTOM - WORLD_TOP) // 2]
+    yellow = int(cv2.countNonZero(top))
+    n, _labels, stats, _ = cv2.connectedComponentsWithStats(top, connectivity=8)
+    cells = sum(1 for k in range(1, n)
+                if FILLED_CELL_AREA[0] <= stats[k, cv2.CC_STAT_AREA] <= FILLED_CELL_AREA[1])
+    return (cells >= FILLED_CELLS_MIN and yellow >= FILLED_YELLOW_MIN, cells, yellow)
+
+
 # ---------------------------------------------------------------------------
 # Finding your own hive when the route home missed
 # ---------------------------------------------------------------------------

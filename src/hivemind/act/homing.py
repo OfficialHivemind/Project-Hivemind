@@ -600,6 +600,23 @@ def home_by_sight(vin, frames, read_panel, model=None, username: str = "", *,
                 note(f"look {look}: {result.reason}")
                 keep.save(look, "flat-wall")
                 break
+            flat = None
+            if yellow >= NEAR_YELLOW:
+                try:
+                    from .hive import HONEYCOMB_EDGES_MIN, yellow_edges
+                    edges = yellow_edges(frame)
+                    flat = edges is not None and edges < HONEYCOMB_EDGES_MIN
+                except Exception:
+                    flat = None
+            if flat:
+                result.reason = (
+                    f"the forward walk ended against a flat yellow wall "
+                    f"({yellow:,} px with no honeycomb lines in it) — a field's "
+                    f"boundary, not the hive row, so it is not walked along"
+                    + (f"; the frames are in {keep.where}" if keep.where else ""))
+                note(f"look {look}: {result.reason}")
+                keep.save(look, "flat-wall")
+                break
             if yellow >= NEAR_YELLOW:
                 at_row = True
                 stalled = 0

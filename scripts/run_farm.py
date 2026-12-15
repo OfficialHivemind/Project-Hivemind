@@ -7876,6 +7876,15 @@ def main() -> int:
                     here = cap.capture()
                     _bearing, yellow = hive_bearing(here)
                     showing = bool(ss.make_honey_present(here))
+                    # A ROW OF OTHER PLAYERS' FILLED HIVES (act/hive.
+                    # filled_hive_in_view): on a public server the wall is
+                    # all bees' cells and reads a tenth of an empty one.
+                    filled, cells, _filled_px = hive_mod.filled_hive_in_view(here)
+                    if filled and yellow < ROW_AHEAD_YELLOW:
+                        print(f"    row: the wall reads {yellow:,} px but {cells} filled "
+                              f"hive cells are in view — other players' hives; "
+                              f"taking the row as ahead", flush=True)
+                        yellow = ROW_AHEAD_YELLOW
                 except Exception:
                     yellow, showing = 0, True
                 # AND NOT AT ALL WHEN THE ROW IS NOT IN VIEW. MEASURED over
