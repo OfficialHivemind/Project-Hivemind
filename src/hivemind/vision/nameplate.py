@@ -200,57 +200,91 @@ def _extent(mask: np.ndarray, width: int) -> float:
     return float(cols[-1] - cols[0] + 1) / max(1, width) if cols.size else 0.0
 
 
+def _white(hsv):
+    """The white of text (WHITE_*), over whatever part of an HSV image."""
+    return (hsv[:, :, 2] >= WHITE_MIN_VALUE) & (hsv[:, :, 1] <= WHITE_MAX_SATURATION)
+
+
 def find_all(frame: np.ndarray, top: int | None = None,
-             world_top: int = WORLD_TOP) -> list[Nameplate]:
+             world_top: int = WORLD_TOP, hsv: np.ndarray | None = None) -> list[Nameplate]:
     """Every nameplate bar on screen, mob, Bloom and planter alike. Empty =
     none seen. `world_top` lowers the rows skipped as interface for a caller
-    that has blanked the HUD itself (act/crab.bar: a boss's bar at y 14)."""
+    that has blanked the HUD itself (act/crab.bar: a boss's bar at y 14).
+    `hsv` is the frame already in HSV, for a caller that has converted it
+    (vision/notice converts once for every detector)."""
     if frame is None or getattr(frame, "size", 0) == 0:
         return []
     bgr = frame[:, :, :3]
     H, W = bgr.shape[:2]
     if H < world_top + MIN_H or W < WORLD_LEFT + MIN_W:
         return []
-    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    if hsv is None:
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
 
-    green = _band(hsv, BAR_HUE, BAR_MIN_SATURATION, BAR_MIN_VALUE).astype(np.uint8)
-    green[:max(world_top, int(top or 0))] = 0
-    green[WORLD_BOTTOM:] = 0
+    # ONLY THE PIXELS THAT CAN MATTER, NOT FOUR FULL-FRAME MASKS. MEASURED
+    # 2026-12-16 by the Windows Claude (i5-14400, real 1920x1080 frames with
+    # green in view): this function went 29-37 ms -> 3-10 ms, and tests/vision/
+    # test_notice_speed.py proves the answers equal to the old code's on every
+    # fixture frame. Each step is exact:
+    #  - the green mask is made for the world rows only (the rest were zeroed);
+    #  - the close's kernel is ONE ROW tall, so rows never touch each other and
+    #    it runs on just the rows holding green (all columns: across a row the
+    #    zeroed margins DO matter);
+    #  - labelling runs on those rows too, starting on an EVEN frame row so the
+    #    labeller's 2x2 blocks pair the same rows and the labels come out in
+    #    the old order (the 11.3 ms below was most of the full-frame cost);
+    #  - white, pink and dark red are per-pixel tests, now made only inside the
+    #    few boxes that pass the shape tests (they were 12.5 ms of full-frame
+    #    masks a call, mostly thrown away).
+    rows_from = len(range(H)[:max(world_top, int(top or 0))])   # the old zeroing
+    rows_to = min(H, WORLD_BOTTOM)
+    if rows_from >= rows_to:
+        return []
+    low = np.clip(np.asarray((BAR_HUE[0], BAR_MIN_SATURATION, BAR_MIN_VALUE),
+                             dtype=np.float64), 0, 255).astype(np.uint8)
+    high = np.clip(np.asarray((BAR_HUE[1], 255, 255), dtype=np.float64),
+                   0, 255).astype(np.uint8)
+    green = cv2.inRange(np.ascontiguousarray(hsv[rows_from:rows_to, :, :3]), low, high)
     green[:, :WORLD_LEFT] = 0
     green[:, WORLD_RIGHT:] = 0
-    bridged = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((1, BRIDGE_PX), np.uint8))
-    # NO BAR-GREEN PIXEL, NO BAR: nothing below can add one. MEASURED 2026-12-14
-    # by the Windows Claude: labelling an all-zero 1920x1080 mask alone cost
-    # 11.3 ms a call, and the three masks below go unused with it.
-    if not cv2.countNonZero(bridged):
+    # NO BAR-GREEN PIXEL, NO BAR: nothing below can add one, and a close never
+    # empties a mask that has any. MEASURED 2026-12-14 by the Windows Claude:
+    # labelling an all-zero 1920x1080 mask alone cost 11.3 ms a call.
+    _, gy, gw, gh = cv2.boundingRect(green)
+    if gw == 0 or gh == 0:
         return []
-
-    white = (hsv[:, :, 2] >= WHITE_MIN_VALUE) & (hsv[:, :, 1] <= WHITE_MAX_SATURATION)
-    pink = _band(hsv, PINK_HUE, PINK_MIN_SATURATION, PINK_MIN_VALUE)
-    tail = _tail(hsv)
+    first = rows_from + gy
+    start = first - (first % 2)                    # an even frame row
+    block = np.zeros((first + gh - start, W), np.uint8)
+    block[first - start:] = green[gy:gy + gh]
+    bridged = cv2.morphologyEx(block, cv2.MORPH_CLOSE, np.ones((1, BRIDGE_PX), np.uint8))
 
     count, labels, stats, _ = cv2.connectedComponentsWithStats(bridged, 8)
     found: list[Nameplate] = []
     for i in range(1, count):
         x, y, w, hh, area = (int(q) for q in stats[i][:5])
+        y += start                                  # frame rows from here on
         if hh < MIN_H or hh > MAX_H or w < MIN_W or w > MAX_W:
             continue
         if not (MIN_ASPECT <= w / hh <= MAX_ASPECT):
             continue
-        comp = labels[y:y + hh, x:x + w] == i
+        comp = labels[y - start:y - start + hh, x:x + w] == i
         if comp.mean() < MIN_FILL:
             continue
         if comp[0].mean() < MIN_EDGE or comp[-1].mean() < MIN_EDGE:
             continue
-        inside_white = float(white[y:y + hh, x:x + w].mean())
+        box = hsv[y:y + hh, x:x + w]
+        white_in = _white(box)
+        inside_white = float(white_in.mean())
         if not (TEXT_MIN <= inside_white <= TEXT_MAX):
             continue
-        inside_pink = float(pink[y:y + hh, x:x + w].mean())
-        right = tail[y:y + hh, x + w:min(W, x + w + w // 2)]
-        tail_frac = float(right.mean()) if right.size else 0.0
-        extent = _extent(white[y:y + hh, x:x + w], w)
+        inside_pink = float(_band(box, PINK_HUE, PINK_MIN_SATURATION,
+                                  PINK_MIN_VALUE).mean())
+        right = hsv[y:y + hh, x + w:min(W, x + w + w // 2)]
+        tail_frac = float(_tail(right).mean()) if right.size else 0.0
+        extent = _extent(white_in, w)
         band_top = max(LABEL_BELOW_HUD, y - int(LABEL_BAND * hh))
-        label = _extent(white[band_top:max(band_top, y - 1), x:x + w], w)
+        label = _extent(_white(hsv[band_top:max(band_top, y - 1), x:x + w]), w)
         if inside_pink >= BLOOM_MIN_PINK:
             kind = "bloom"
         elif label < LABEL_MIN_EXTENT and extent >= PLANTER_MIN_TEXT_EXTENT:

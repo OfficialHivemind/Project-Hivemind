@@ -49,6 +49,7 @@ from ..telemetry.events import (Action, Answer, Autonomy, Belief, Command,
                                 Log, Metric, Planter, Question, QuestStep,
                                 ShadowPrice, StatusUpdate, TaskUpdate, Thought)
 from ..telemetry.events import Timer as TimerEvent
+from ..plainerror import plain_error
 from ..world.settings import SECRET, defaults
 from . import theme
 from .panels.beliefs import BeliefTable
@@ -1003,7 +1004,7 @@ class MainWindow(QMainWindow):
             try:
                 (run or check_game_lines)(self.bot.root, self._check_said.emit)
             except Exception as exc:
-                self._check_said.emit(f"Test my setup could not run: {exc}")
+                self._check_said.emit(f"Test my setup could not run: {plain_error(exc)}")
             self._checking = False
         threading.Thread(target=job, daemon=True, name="hivemind-check-game").start()
 

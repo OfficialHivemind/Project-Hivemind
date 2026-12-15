@@ -196,6 +196,20 @@ def _keep_folders_are_the_tests_own(tmp_path, monkeypatch):
             monkeypatch.setattr(mod, name, tmp_path / "kept" / module.rsplit(".", 1)[-1])
 
 
+@pytest.fixture(autouse=True)
+def _opencv_threads_put_back():
+    """The live view's decoder (and platform/hardware) set OpenCV's thread
+    count for the whole process; without this, test_notice's speed check ran
+    single-threaded after test_liveview and failed (FOUND 2026-12-16 by the
+    Windows Claude: 114-149 ms against 50)."""
+    cv2 = sys.modules.get("cv2")
+    before = cv2.getNumThreads() if cv2 else None
+    yield
+    cv2 = sys.modules.get("cv2")
+    if cv2 is not None and before is not None and cv2.getNumThreads() != before:
+        cv2.setNumThreads(before)
+
+
 # LINUX-ONLY MODULES, NOT COLLECTED ON WINDOWS (RL6, MEASURED 2026-10-21 on a
 # Windows PC): each imports something Windows does not have at module
 # level -- pywayland (the Wayland capture/input layer), os.getuid (the Linux

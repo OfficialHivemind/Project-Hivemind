@@ -21,8 +21,12 @@ class Band:
     hi: tuple[int, int, int]
 
     def mask(self, bgr: np.ndarray) -> np.ndarray:
-        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-        return cv2.inRange(hsv, np.array(self.lo, np.uint8), np.array(self.hi, np.uint8))
+        return self.mask_hsv(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV))
+
+    def mask_hsv(self, hsv: np.ndarray) -> np.ndarray:
+        """`mask` for an image already in HSV."""
+        return cv2.inRange(np.ascontiguousarray(hsv), np.array(self.lo, np.uint8),
+                           np.array(self.hi, np.uint8))
 
 
 def clean(mask: np.ndarray, open_k: int = 3, close_k: int = 5) -> np.ndarray:

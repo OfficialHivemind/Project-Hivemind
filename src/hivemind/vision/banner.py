@@ -166,27 +166,37 @@ class Panel:
         return f"notification panel {self.w}x{self.h} at ({self.x}, {self.y})"
 
 
-def find(frame: np.ndarray) -> Panel | None:
+def find(frame: np.ndarray, hsv: np.ndarray | None = None) -> Panel | None:
     """The top-centre notification panel, or None.
 
     None means "no panel on screen", which is a fact about the screen and not
     about the world: it does NOT mean the character is not at a hive. Callers
     that need to know where they are must say so with a different observation.
+
+    `hsv` is the whole frame already in HSV, for a caller that has it.
     """
     if frame is None or frame.size == 0:
         return None
     band = frame[0:SEARCH_HEIGHT, :, :3]
     if band.size == 0:
         return None
-    blue_mask = PANEL_BLUE.mask(band)
-    blue = _panel_in(blue_mask, frame.shape[1], band)
+    # ONE CONVERSION AND ONE LABELLING, where there were three and three: the
+    # blue mask was labelled again by each of the three tests below, and each
+    # colour mask converted the band to HSV again. MEASURED 2026-12-16 by the
+    # Windows Claude (i5-14400): 7.5-10 ms -> 4.4-6.1 ms, and tests/vision/
+    # test_notice_speed.py proves the panels the same.
+    band_hsv = (cv2.cvtColor(band, cv2.COLOR_BGR2HSV) if hsv is None
+                else hsv[0:SEARCH_HEIGHT])
+    blue_mask = PANEL_BLUE.mask_hsv(band_hsv)
+    parts = cv2.connectedComponentsWithStats(blue_mask, 8)
+    blue = _panel_in(blue_mask, frame.shape[1], band, parts=parts)
     if blue is None:
-        blue = _joined(blue_mask, frame.shape[1], band)
+        blue = _joined(blue_mask, frame.shape[1], band, parts=parts)
     if blue is None:
-        blue = _trimmed(blue_mask, frame.shape[1], band)
+        blue = _trimmed(blue_mask, frame.shape[1], band, parts=parts)
     if blue is not None:
         return blue
-    red = PANEL_RED[0].mask(band) | PANEL_RED[1].mask(band)
+    red = PANEL_RED[0].mask_hsv(band_hsv) | PANEL_RED[1].mask_hsv(band_hsv)
     found = _panel_in(red, frame.shape[1])
     return found if found is not None and _is_the_panels_box(found) else None
 
@@ -200,10 +210,11 @@ def _is_the_panels_box(panel: Panel) -> bool:
 
 
 def _panel_in(mask: np.ndarray, frame_width: int,
-              band: np.ndarray | None = None) -> Panel | None:
+              band: np.ndarray | None = None, parts=None) -> Panel | None:
     """The largest panel-shaped component of `mask`, by the shared rules --
-    and, given the `band` it was masked from, the prompt's own (blue)."""
-    count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    and, given the `band` it was masked from, the prompt's own (blue).
+    `parts` is `mask` already labelled (connectedComponentsWithStats, 8)."""
+    count, _, stats, _ = parts or cv2.connectedComponentsWithStats(mask, 8)
     best: Panel | None = None
     best_area = 0
     for row in stats[1:count]:
@@ -240,9 +251,9 @@ def _prompt_like(band: np.ndarray, x: int, y: int, w: int, h: int) -> bool:
 
 
 def _joined(mask: np.ndarray, frame_width: int,
-            band: np.ndarray) -> Panel | None:
+            band: np.ndarray, parts=None) -> Panel | None:
     """A panel the mask split into pieces, joined back. See SPLIT_REGION."""
-    count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    count, _, stats, _ = parts or cv2.connectedComponentsWithStats(mask, 8)
     x0, y0, x1, y1 = SPLIT_REGION
     parts = [tuple(int(v) for v in row[:5]) for row in stats[1:count]
              if int(row[4]) >= SPLIT_MIN_AREA
@@ -263,10 +274,10 @@ def _joined(mask: np.ndarray, frame_width: int,
 
 
 def _trimmed(mask: np.ndarray, frame_width: int,
-             band: np.ndarray) -> Panel | None:
+             band: np.ndarray, parts=None) -> Panel | None:
     """A panel joined to something blue above or below it, cut back to the
     rows between its solid margins. See TRIM_FULL_SHARE."""
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    count, labels, stats, _ = parts or cv2.connectedComponentsWithStats(mask, 8)
     best: Panel | None = None
     best_area = 0
     for i in range(1, count):

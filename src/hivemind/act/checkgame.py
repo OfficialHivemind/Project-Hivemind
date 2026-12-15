@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from ..datapaths import var
+from ..plainerror import plain_error
 
 ROOT = Path(__file__).resolve().parents[3]
 BUNDLE = ROOT / "scripts" / "debug_bundle.py"
@@ -206,9 +207,8 @@ def run(start=None, say=print, bundle=None, moved=None, settings=None,
                       row_name=chosen.name)
     except Exception as exc:
         # A RuntimeError here is our own sentence ("Roblox is not installed:
-        # ..."), so it is said as it is; anything else keeps its type's name.
-        step("Join the game", False,
-             str(exc) if type(exc) is RuntimeError else f"{type(exc).__name__}: {exc}",
+        # ..."), so it is said as it is; the rest in plain words (plainerror).
+        step("Join the game", False, plain_error(exc),
              "run 'hivemind doctor' and fix what it lists")
         return done()
     try:
@@ -264,7 +264,7 @@ def run(start=None, say=print, bundle=None, moved=None, settings=None,
         left = set(getattr(inp, "held_keys", set()))
         step("All keys released", not left, ", ".join(sorted(left)) or "none held")
     except Exception as exc:
-        step("The test itself", False, f"{type(exc).__name__}: {exc}")
+        step("The test itself", False, plain_error(exc))
     finally:
         try:
             ready.input.release_all()

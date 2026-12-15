@@ -84,14 +84,29 @@ HIVE_YELLOW_VISIBLE = 40_000
 HIVE_YELLOW = ((21, 150, 145), (30, 240, 255))
 
 
-def _hive_box(frame: np.ndarray) -> dict | None:
-    """Bounding box of the hive's honeycomb yellow, when enough is on screen."""
-    hsv = cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2HSV)
+# The rows the honeycomb is looked for in; the HUD above and the hotbar below.
+# 170 is EVEN on purpose: the labeller pairs rows in 2x2 blocks, and starting
+# on an even row keeps its labels in the order a full-frame mask gave them.
+HIVE_ROWS = (170, 900)
+
+
+def _hive_box(frame: np.ndarray, hsv: np.ndarray | None = None) -> dict | None:
+    """Bounding box of the hive's honeycomb yellow, when enough is on screen.
+    `hsv` is the frame already converted, when the caller has it."""
+    if hsv is None:
+        hsv = cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2HSV)
     lo, hi = HIVE_YELLOW
-    mask = cv2.inRange(hsv, np.array(lo), np.array(hi))
-    mask[:170, :] = 0
-    mask[900:, :] = 0
-    count = int(mask.sum() // 255)
+    # ONLY THE ROWS LOOKED AT, AND COUNTED BY OpenCV. This masked the whole
+    # frame, zeroed the rows outside HIVE_ROWS, counted with a numpy sum and
+    # labelled the whole frame. MEASURED 2026-12-16 by the Windows Claude
+    # (i5-14400): 4.8-5.7 ms -> 2.3-3.6 ms still converting on its own; the
+    # boxes are the same (tests/vision/test_notice_speed.py).
+    top, bottom = HIVE_ROWS
+    band = hsv[top:bottom]
+    if band.size == 0:
+        return None
+    mask = cv2.inRange(np.ascontiguousarray(band), np.array(lo), np.array(hi))
+    count = cv2.countNonZero(mask)
     if count < HIVE_YELLOW_VISIBLE:
         return None
     # The LARGEST BLOB, not the extent of every yellow pixel. The hive row is
@@ -104,6 +119,7 @@ def _hive_box(frame: np.ndarray) -> dict | None:
         return None
     biggest = max(stats[1:count_blobs], key=lambda r: r[4])
     x, y, w, h, area = (int(v) for v in biggest[:5])
+    y += top
     if area < HIVE_YELLOW_VISIBLE // 4:
         return None
     # LABELLED FOR WHAT IT MEASURES, WHICH IS NOT "the hive".
@@ -141,13 +157,22 @@ def notice(frame: np.ndarray, readings: dict | None = None, *,
     screencopy client has killed the game twice (DESIGN 8a) -- so 26 ms of
     detection is worth skipping on a screen that cannot contain either thing.
     The app home, the loading splash and a modal are all such screens.
+
+    MEASURED AGAIN 2026-12-16 by the Windows Claude (i5-14400, real 1920x1080
+    fixtures, best of 5): 75-99 ms a call, of it health bars 34-37 and tokens
+    22-31; after the speed-up (tests/vision/test_notice_speed.py, which proves
+    the answers unchanged) 36-55 ms, health bars 3-10. Tokens' HOG pass is
+    most of what is left.
     """
     if frame is None or getattr(frame, "size", 0) == 0:
         return []
     found: list[dict] = []
     readings = readings or {}
 
-    panel = banner.find(frame)
+    # ONE HSV CONVERSION FOR EVERY DETECTOR BELOW, which each made their own.
+    hsv = cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2HSV)
+
+    panel = banner.find(frame, hsv=hsv)
     if panel is not None:
         # NOT called "prompt" until something has READ it. The overlay
         # was seen labelling a blue archway in the world as a prompt, as if
@@ -167,7 +192,7 @@ def notice(frame: np.ndarray, readings: dict | None = None, *,
         found.append({"kind": "landmark", "x": x, "y": y, "w": w, "h": h,
                       "label": label})
 
-    hive = _hive_box(frame)
+    hive = _hive_box(frame, hsv)
     if hive is not None:
         found.append(hive)
 
@@ -175,7 +200,7 @@ def notice(frame: np.ndarray, readings: dict | None = None, *,
         found += _token_boxes(frame, ignore=ignore, sightings=sightings,
                               chase_at=chase_at)
         if bars:
-            found += _mob_boxes(frame)
+            found += _mob_boxes(frame, hsv)
     return found
 
 
@@ -230,10 +255,11 @@ def _token_boxes(frame: np.ndarray, ignore=None, sightings=None,
     return out
 
 
-def _mob_boxes(frame: np.ndarray) -> list[dict]:
+def _mob_boxes(frame: np.ndarray, hsv: np.ndarray | None = None) -> list[dict]:
     """Health bars. Hostile ones as mobs; a Bloom's bar as what it is."""
     try:
-        plates = nameplate.find_all(frame)
+        plates = (nameplate.find_all(frame) if hsv is None
+                  else nameplate.find_all(frame, hsv=hsv))
     except Exception:
         return []
     out = []
