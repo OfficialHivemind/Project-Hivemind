@@ -11,23 +11,28 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="Licence: GPL-3.0"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational" alt="Platforms: Windows and Linux">
-  <img src="https://img.shields.io/badge/status-UI%20preview-orange" alt="Status: UI preview">
+  <img src="https://img.shields.io/badge/status-beta%20testing-yellow" alt="Status: beta testing">
 </p>
 
 <p align="center">
   <img src="docs/images/ai-overview.png" alt="The Hivemind app, AI Progress page" width="820">
 </p>
 
-> **Right now you can download the UI Preview.** It is the Hivemind app with
-> made-up demo numbers, so you can look around. **Start does nothing** in the
-> preview: it cannot play the game. Test builds of the real bot come later.
+> ## ⬇️ Where to download
 >
-> **Running the source code yourself? It will not work for you yet.** The bot
-> is still tuned to the developers' own PC, screen and account, so on another
-> setup it may stand still, convert over and over, or walk the wrong way. The
-> code is public so you can read it and help build it (see
-> [`CONTRIBUTING.md`](CONTRIBUTING.md)), not to farm with it today. Never test
-> it on an account you care about.
+> **Go to the [Releases page](https://github.com/OfficialHivemind/Project-Hivemind/releases)
+> and take the newest release marked _Beta_.** That is the real bot: it farms
+> the game for you.
+>
+> The **"UI Preview"** release (October) is an **old demo**: made-up numbers,
+> and Start does nothing. Skip it.
+>
+> If the Releases page only shows the UI Preview, the beta has not been posted
+> there yet. Check back soon, or watch the repository to be told.
+>
+> **It is a beta.** It works on other people's accounts and PCs, on public
+> servers too, but expect rough edges and test on an account you do not mind
+> risking first.
 
 <sub>Hivemind is an unofficial fan project. It is not made, endorsed or
 supported by Roblox Corporation or by Onett, the creator of Bee Swarm
@@ -36,7 +41,7 @@ Simulator. It is free software with **no warranty**: use it at your own risk
 
 ## Contents
 
-- [Download the UI Preview](#download-the-ui-preview)
+- [Download](#download)
 - [Screenshots](#screenshots)
 - [What it does](#what-it-does)
 - [Safety](#safety)
@@ -48,24 +53,35 @@ Simulator. It is free software with **no warranty**: use it at your own risk
 - [Contributing](#contributing)
 - [Licence](#licence)
 
-## Download the UI Preview
+## Download
 
 Get the files from the
 [Releases page](https://github.com/OfficialHivemind/Project-Hivemind/releases).
+Take the **newest release marked Beta**, not the old "UI Preview".
 
 ### Windows
 
-1. Download **`Hivemind-UI-Preview.exe`** (one file, about 156 MB).
+1. Download **`Hivemind-Setup.exe`** (one file, about 80 MB).
 2. Double-click it and follow the installer. It installs for your user only,
    so it does not ask for an admin password.
-3. Open **Hivemind UI Preview** from the Start menu.
+3. Open **Hivemind** from the Start menu. First run walks you through the
+   setup.
 
 ### Linux
 
-1. Download **`Hivemind-UI-Preview-x86_64.AppImage`** (one file, about 179 MB).
-2. Make it executable: right-click it, open Properties and tick "Allow
-   executing file as program". Or run `chmod +x Hivemind-UI-Preview-x86_64.AppImage`.
-3. Double-click it.
+1. Download **`hivemind-linux-0.1.0.tar.gz`** (about 12 MB) and unpack it.
+2. Open a terminal in the unpacked folder and run `./install.sh`. It tells
+   you anything you still need (labwc, Sober from Flathub).
+3. Read `README-LINUX.md` in that folder for the rest.
+
+You need **Sober** (from Flathub), logged in to your Roblox account, and at
+least **6 GB of free RAM** when you press Play.
+
+### The old UI Preview
+
+`Hivemind-UI-Preview.exe` and `Hivemind-UI-Preview-x86_64.AppImage` on the
+October release are only a demo of the app with made-up numbers. **Start does
+nothing** in them. You do not need them.
 
 ### "Windows protected your PC" or an antivirus warning
 
@@ -91,7 +107,7 @@ All numbers in these pictures are made up by the demo.
 
 ## What it does
 
-The full bot (not the preview) is built to:
+The bot is built to:
 
 - **Gather and make honey by itself**: walk to a field, run a gather
   pattern, watch the backpack, walk home, convert, and repeat.
@@ -128,9 +144,10 @@ gets better with every test run.
 ## FAQ
 
 **Is it safe to install?**
-The preview is a normal desktop app with demo data. It does not open Roblox
-or touch your account. The code is all here for anyone to read, and the
-installer is built from this code.
+The installer is built from this code, and all of it is here for anyone to
+read. The bot plays the game on your Roblox account, so bots and macros can
+break Roblox's rules: use it at your own risk, ideally on an account you do
+not mind risking first.
 
 **Will I get banned?**
 We can't promise you won't. Using a bot or macro can break Roblox's rules or
@@ -164,8 +181,8 @@ More answers are in [`docs/FAQ.md`](docs/FAQ.md).
 
 ## Roadmap
 
-- **Now:** the UI Preview, so people can try the app and tell us what they think.
-- **Next:** test builds of the real bot for testers, on Windows and Linux.
+- **Now:** beta builds of the real bot for testers, on Windows and Linux.
+- **Next:** the first full release, aimed at the end of December 2026.
 - **Later:** a Mac version, and more of the ideas the community has sent in.
 
 The full list, with what's built, being tested, next and planned: [`docs/ROADMAP-PUBLIC.md`](docs/ROADMAP-PUBLIC.md).
