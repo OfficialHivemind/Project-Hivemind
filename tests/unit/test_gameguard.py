@@ -3,9 +3,11 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from hivemind.platform import gameguard
 
-UID = os.getuid()
+UID = os.getuid() if hasattr(os, "getuid") else 1000   # Windows: /proc is faked here anyway
 NESTED = "/home/x/.config/hivemind/nested.lua"
 
 
@@ -125,6 +127,7 @@ def test_start_refused(monkeypatch, capsys):
     assert lock.exists() == held                     # the real lock was never taken
 
 
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="Linux only: end_orphans reads the real uid")
 def test_end_orphans_ends_only_what_is_under_the_bots_launcher(tmp_path):
     """Live 2026-12-10: a killed stop on labwc left the bot's Sober behind and
     the next start was refused as "your own Sober"."""
@@ -134,7 +137,7 @@ def test_end_orphans_ends_only_what_is_under_the_bots_launcher(tmp_path):
     def process(pid, ppid, argv):
         d = tmp_path / str(pid)
         d.mkdir()
-        (d / "status").write_bytes(f"Name:\tx\nPPid:\t{ppid}\nUid:\t{os.getuid()}\t0\n".encode())
+        (d / "status").write_bytes(f"Name:\tx\nPPid:\t{ppid}\nUid:\t{UID}\t0\n".encode())
         (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
         (d / "comm").write_bytes(b"x\n")
 

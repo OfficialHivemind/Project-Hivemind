@@ -59,7 +59,8 @@ from hivemind.brain.vlm import from_settings as core_vlm_from_settings  # noqa: 
 from hivemind.brain.alive import (CLIENT_WAIT_AT_MOST, DeathWatch, SessionCap,
                                   WorldGuard, field_after_death,
                                   small_bag_fall_unproven, walk_home_death_counts)
-from hivemind.brain.controls import Controls, FocusGuard, GuardedInput as CoreGuardedInput
+from hivemind.brain.controls import (Controls, FocusGuard, GuardedInput as CoreGuardedInput,
+                                     window_size_check)
 from hivemind.brain.decide import (ROUTER_ALIASES, Situation, TRAVEL_FAILURES_TO_GIVE_UP,
                                    best_trip_seconds, from_settings, home_walk_bar,
                                    load_fields, worth_for,
@@ -4301,7 +4302,14 @@ def main() -> int:
                             source="session"))
             except NameError:            # before `narrate` exists
                 print(f"  {message}", flush=True)
-        focus_guard = FocusGuard(controls, ready.session.game_focused, focus_say)
+        # A15: the window must also keep the size the start gave it.
+        size_checks = []
+        if hasattr(ready.session, "game_client_size"):
+            size_checks.append(window_size_check(
+                ready.session.game_client_size,
+                (ready.session.width, ready.session.height)))
+        focus_guard = FocusGuard(controls, ready.session.game_focused, focus_say,
+                                 checks=size_checks)
     inp = CoreGuardedInput(inp, controls,
                            on_unfocused=focus_guard.lost if focus_guard else None)
     print(f"  GUI socket: {server.path}", flush=True)
@@ -12492,6 +12500,10 @@ def main() -> int:
                     level=Level.WARN, source="journey"))
             elif verdict == "arrived":
                 notes.arrived(aimed)
+            if verdict in ("failed", "arrived"):
+                dropped = journey.walk_out_result(verdict == "arrived")
+                if dropped:
+                    narrate(Log(message=dropped, level=Level.WARN, source="journey"))
             # A TRIP THAT LANDED SOMEWHERE ELSE IS EVIDENCE ABOUT THE ROUTE.
             #
             # `verdict_for_aim` returns None here on purpose, so that it does
@@ -26772,7 +26784,7 @@ def main() -> int:
             # nothing" and "it learned the right thing" must not look the
             # same in the morning. See vision/pinned.
             print(f"  own body:  {pinned_spots.describe()}", flush=True)
-            print(f"  bug runs:  {bugrun_log.describe()}", flush=True)
+            print(bugrun.summary_line(bugrun_log, settings), flush=True)
         except Exception:
             pass
         server.stop()

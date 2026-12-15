@@ -754,6 +754,18 @@ class KillLog:
                 f"{runs} run(s) on record in {self.path.name}")
 
 
+def summary_line(log: "KillLog", settings) -> str:
+    """The run summary's line for the kill log. With `combat.bug_runs` off the
+    kills are still booked (the bees kill while the character gathers, and
+    each kill starts that mob's timer), but a "bug runs:" heading over them
+    read as if runs had happened (the lead, 15 Dec 2026). Only the heading
+    changes; the counts are `describe`'s either way."""
+    if enabled(settings):
+        return f"  bug runs:  {log.describe()}"
+    return (f"  mob kills: {log.describe()} — bug runs are off "
+            f"({MASTER_SWITCH}); these are the bees' kills while gathering")
+
+
 def with_respawn_bonus(book: Book, percent) -> Book:
     """`book` with every mob back `percent` % sooner: the player's own
     "Monster Respawn Time" bonus (gifted Vicious Bee, badges, beequips), which

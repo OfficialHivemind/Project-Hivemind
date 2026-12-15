@@ -622,10 +622,18 @@ class FocusGuard:
 
     `lost(why)` is called by GuardedInput the moment an input is refused and
     by `tick` (run_farm's thread, every few seconds) when it sees another
-    window in front; `focused()` is the session's game_focused."""
+    window in front; `focused()` is the session's game_focused.
 
-    def __init__(self, controls: Controls, focused, say=lambda message, warn=False: None):
+    `checks` (ROADMAP A15, window robustness): more reasons to pause while
+    Roblox IS in front, each a callable answering None when all is well or
+    (why, what brings it back) -- run_farm's is the game window's size
+    (`window_size_check`). They are asked only while Roblox is in front, so
+    one pause has one reason at a time, and the resume waits for all of them."""
+
+    def __init__(self, controls: Controls, focused, say=lambda message, warn=False: None,
+                 checks=()):
         self.controls, self.focused, self.say = controls, focused, say
+        self.checks = list(checks)
         self.ours: int | None = None       # controls.commands just after our pause
         self.pauses = 0
         # Set once the farm loop has returned (run_farm): the teardown takes
@@ -634,7 +642,8 @@ class FocusGuard:
         # 2026: the last line before "torn down" in 3 runs of 3).
         self.ending = False
 
-    def lost(self, why: str = "Roblox is not the window in front") -> None:
+    def lost(self, why: str = "Roblox is not the window in front",
+             back: str = "Roblox is in front again (click its window)") -> None:
         c = self.controls
         if self.ending:
             return
@@ -645,7 +654,19 @@ class FocusGuard:
             self.ours = c.commands
             self.pauses += 1
         self.say(f"paused: {why} -- every key is up; it carries on by itself when "
-                 f"Roblox is in front again (click its window)", True)
+                 f"{back}", True)
+
+    def _problem(self):
+        """The first check that says something is wrong, else None. A check
+        that raises is skipped: a watcher must never end a run."""
+        for check in self.checks:
+            try:
+                got = check()
+            except Exception:
+                continue
+            if got:
+                return got
+        return None
 
     def tick(self) -> None:
         try:
@@ -656,6 +677,10 @@ class FocusGuard:
         if not front:
             self.lost()
             return
+        problem = self._problem()
+        if problem:
+            self.lost(*problem)
+            return
         if self.ours is None:
             return
         if c.paused and c.commands == self.ours:
@@ -665,3 +690,25 @@ class FocusGuard:
             self.say("Roblox is in front again, but the controls were used during "
                      "the pause -- leaving them as the owner set them")
         self.ours = None
+
+
+def window_size_check(size, want):
+    """A FocusGuard check (ROADMAP A15): the game's client area must stay the
+    size every screen box was measured at. The start already insists on it
+    (platform/win/session.fullscreen_focused stops a start that is not
+    1920x1080); this catches it changing DURING a run -- the window maximised
+    or restored, the monitor's resolution changed, the game dragged onto a
+    smaller monitor -- when every read would quietly be off. `size()` is the
+    session's game_client_size: (w, h), or None when it cannot tell (no
+    window: that is the focus check's business, not this one's)."""
+    want = (int(want[0]), int(want[1]))
+
+    def check():
+        got = size()
+        if got is None or tuple(got) == want:
+            return None
+        return (f"the game's window is {got[0]}x{got[1]}, not the {want[0]}x{want[1]} "
+                f"every screen box is measured at (maximised, a resolution change, or "
+                f"another monitor)",
+                f"it is {want[0]}x{want[1]} again (Stop and Start sizes it for you)")
+    return check

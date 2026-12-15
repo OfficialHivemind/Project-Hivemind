@@ -303,6 +303,12 @@ class WinSession:
     def game_window_open(self) -> bool:
         return self.game_hwnd() is not None
 
+    def game_client_size(self) -> tuple[int, int] | None:
+        """The game window's client area (w, h) now, or None with no window
+        (brain/controls.window_size_check, ROADMAP A15)."""
+        hwnd = self.game_hwnd()
+        return tuple(w.client_size(self._u(), hwnd)) if hwnd else None
+
     def game_focused(self) -> bool:
         """Is our game's window the foreground window (where SendInput goes)?"""
         hwnd = self.game_hwnd()

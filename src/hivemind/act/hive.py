@@ -1457,6 +1457,7 @@ def yellow_edges(frame: np.ndarray) -> float | None:
 FILLED_CELL_AREA = (150, 20_000)      # px, one honeycomb cell's outline or face
 FILLED_CELLS_MIN = 20
 FILLED_YELLOW_MIN = 15_000
+FILLED_EDGES_MIN = 350.0
 
 
 def filled_hive_in_view(frame: np.ndarray) -> tuple[bool, int, int]:
@@ -1474,7 +1475,15 @@ def filled_hive_in_view(frame: np.ndarray) -> tuple[bool, int, int]:
     n, _labels, stats, _ = cv2.connectedComponentsWithStats(top, connectivity=8)
     cells = sum(1 for k in range(1, n)
                 if FILLED_CELL_AREA[0] <= stats[k, cv2.CC_STAT_AREA] <= FILLED_CELL_AREA[1])
-    return (cells >= FILLED_CELLS_MIN and yellow >= FILLED_YELLOW_MIN, cells, yellow)
+    if cells >= FILLED_CELLS_MIN and yellow >= FILLED_YELLOW_MIN:
+        return (True, cells, yellow)
+    # A HIVE PAINTED ROUND ITS CELLS (15 Dec, the alt's next pad: drawings on a
+    # white wall between the hexagons) breaks the yellow into fewer, larger
+    # pieces: 14-17 cells, 14,518-17,842 px. Its edges per thousand yellow read
+    # 568 and 736; the field's own frames 321 at most (149 pattern and
+    # walk-start frames), where a walk home ended away from the row 41 at most.
+    edges = yellow_edges(frame)
+    return (edges is not None and edges >= FILLED_EDGES_MIN, cells, yellow)
 
 
 # ---------------------------------------------------------------------------

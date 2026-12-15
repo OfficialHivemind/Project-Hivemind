@@ -1287,6 +1287,34 @@ class Journey:
         return ([(0, slot) for slot in range(1, HIVE_SLOTS + 1)]
                 + [(q, 1) for q in quarters])
 
+    # A TRUSTED SLOT THAT SENDS WALKS WIDE IS DROPPED. MEASURED 2026-12-15 on
+    # the alt (public server, run 030): two walks out landed while the slot was
+    # felt for; then "slot 2 (the mean of [1.8, 2.1]) -- trusting it", and the
+    # next three walks out ended off the flowers ("d for 116 studs: pushed
+    # against something"), the sprinkler refused every time, and the run
+    # stopped "3 cycles in a row measured nothing". Nothing but a new claim
+    # ever untrusted a slot. Two walks out in a row that do not arrive with it
+    # trusted, and it is measured again from the ramp.
+    TRUSTED_SLOT_MISSES = 2
+
+    def walk_out_result(self, arrived: bool) -> str:
+        """Book a walk out's verdict. Returns the line to say when the slot is
+        dropped, else ""."""
+        if arrived or not self.slot_trusted:
+            self._trusted_misses = 0
+            return ""
+        self._trusted_misses = getattr(self, "_trusted_misses", 0) + 1
+        if self._trusted_misses < self.TRUSTED_SLOT_MISSES:
+            return ""
+        slot = self.hive_slot
+        self.slot_trusted = False
+        self._slot_reads = []
+        self._trusted_misses = 0
+        self.runner.hive_slot = None
+        return (f"the hive slot ({slot}) is no longer trusted: {self.TRUSTED_SLOT_MISSES} "
+                f"walks out in a row did not arrive with it — feeling for the ramp "
+                f"and measuring it again")
+
     def landed_wrong(self, aimed_at: str, landmark: str) -> bool:
         """A field trip finished on a named landmark, so the pose is suspect.
 

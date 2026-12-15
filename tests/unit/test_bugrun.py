@@ -124,3 +124,25 @@ def test_the_players_respawn_bonus_brings_every_mob_back_sooner():
     assert bugrun.with_respawn_bonus(book, "junk") is book
     assert bugrun.with_respawn_bonus(book, 15).mobs["ladybug"].respawn_seconds == pytest.approx(330.0 * 0.85)
     assert bugrun.with_respawn_bonus(book, 500).mobs["ladybug"].respawn_seconds == pytest.approx(33.0)
+
+
+def test_the_summary_says_bug_runs_only_when_they_are_on(tmp_path):
+    # The lead, 15 Dec 2026: with combat.bug_runs off the kills are still
+    # booked, and "bug runs:" over them read as if runs had happened.
+    from hivemind.act import bugrun
+
+    class Settings:
+        def __init__(self, on):
+            self.on = on
+
+        def bool(self, key):
+            assert key == bugrun.MASTER_SWITCH
+            return self.on
+
+    log = bugrun.KillLog(tmp_path / "bugrun.json")
+    counts = log.describe()
+    on = bugrun.summary_line(log, Settings(True))
+    off = bugrun.summary_line(log, Settings(False))
+    assert on == f"  bug runs:  {counts}"
+    assert off.startswith(f"  mob kills: {counts} — bug runs are off (combat.bug_runs)")
+    assert "bug runs:" not in off

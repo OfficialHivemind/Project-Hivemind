@@ -33,3 +33,9 @@ def test_a_fields_flat_wall_is_not_the_honeycomb():
     along it (alt, 15 Dec)."""
     assert hive.yellow_edges(_shot("flat-field-wall.jpg")) < hive.HONEYCOMB_EDGES_MIN
     assert hive.yellow_edges(_shot("public-filled-row.jpg")) > hive.HONEYCOMB_EDGES_MIN
+
+
+def test_a_hive_painted_round_its_cells_is_the_row_too():
+    """The alt's next public pad (15 Dec): 14-17 cells, under the cell count,
+    and edges per thousand yellow of 736."""
+    assert hive.filled_hive_in_view(_shot("public-painted-row.jpg"))[0]
