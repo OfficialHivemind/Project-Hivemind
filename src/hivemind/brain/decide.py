@@ -63,6 +63,21 @@ from . import protips
 # backpack holding more than about a minute of gathering is therefore worth more
 # than the trip that would top it up. 50,000 is that, rounded down.
 WORTH_PROTECTING = 50_000
+# SCALED TO THE BAG (docs/team/first-hour-audit.md F9): a new player's whole
+# bag (200, then 750) is under 50,000, so "worth protecting" never applied.
+# Half the bag: the trip that would top it up can add at most the other half,
+# so from half full a death costs more than the trip can earn back -- the same
+# reasoning as the figure above, with the bag in place of a minute's rate.
+# 100 of a 200 bag, 375 of a 750 one; every bag of 100,000 or more (the
+# owner's are about a million) keeps 50,000 exactly. Unknown capacity: 50,000.
+WORTH_PROTECTING_SHARE = 0.5
+
+
+def worth_protecting_for(capacity, worth: int = WORTH_PROTECTING) -> int:
+    """min(`worth`, WORTH_PROTECTING_SHARE x capacity); `worth` when the
+    capacity is unknown (F9)."""
+    from .alive import bag_scaled
+    return bag_scaled(worth, WORTH_PROTECTING_SHARE, capacity)
 
 # Flowers as a stand-in for a rate we have not measured. It is a RANKING only:
 # more flowers is more pollen per pass, but the constant relating the two has
@@ -1282,6 +1297,8 @@ class Planner:
         """Every field we could go to, best first, each with its reasoning."""
         bees = self.bees_at_least()
         carrying = situation.carrying
+        # F9: the share of THIS bag worth protecting (50,000 on a big one)
+        worth = worth_protecting_for(situation.capacity, self.worth_protecting)
         scored: list[FieldScore] = []
         forgive = self._all_given_up(bees)
         self._read_trips()
@@ -1529,7 +1546,7 @@ class Planner:
                 if factor < lived:
                     why += (f"; guarded by {', '.join(mobs) or 'mobs'}, so the "
                             f"guarded discount (x{DANGER_DISCOUNT}) still applies")
-                if not safe and carrying >= self.worth_protecting:
+                if not safe and carrying >= worth:
                     score = 0.0
                     why = (f"carrying {carrying:,} pollen when this trip was "
                            f"planned, and it has already "
@@ -1553,7 +1570,7 @@ class Planner:
                 # 00:45 for 450 pollen/s. When there is a measured death rate
                 # for a guarded field, that is the evidence that would let
                 # this be priced rather than refused.
-                if carrying >= self.worth_protecting:
+                if carrying >= worth:
                     score = 0.0
                     why = (f"carrying {carrying:,} pollen when this trip was "
                            f"planned, and it is guarded by "
@@ -1703,7 +1720,8 @@ class Planner:
                             "no field is both reachable and worth the risk",
                             ranked)
 
-        if (situation.carrying >= self.worth_protecting and not best.safe):
+        worth = worth_protecting_for(situation.capacity, self.worth_protecting)   # F9
+        if (situation.carrying >= worth and not best.safe):
             return Decision("convert", None,
                             f"carrying {situation.carrying:,} pollen and the "
                             f"best field is guarded — bank it before going "
@@ -1734,7 +1752,7 @@ class Planner:
         #
         # with the dwell priced from CONVERT_POLLEN_PER_SECOND. No number
         # here is chosen; every one of them is read off something.
-        if situation.carrying >= self.worth_protecting:
+        if situation.carrying >= worth:
             unloaded = self.rank(Situation(pollen=0,
                                            capacity=situation.capacity,
                                            honey=situation.honey,

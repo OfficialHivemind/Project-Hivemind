@@ -71,8 +71,8 @@ from ..act.routes import CAMERA_KEYS, RouteResult
 from ..telemetry.events import (Level, Log, Metric, StatusUpdate, TaskUpdate,
                                 Thought)
 from ..platform.current import memory
-from .alive import (DEATH_LEAVES_MAX, LINK_KEEPS_SHARE, honey_says_converted,
-                    rise_past_trickle)
+from .alive import (DEATH_LEAVES_MAX, LINK_KEEPS_SHARE, death_floor,
+                    honey_says_converted, rise_past_trickle)
 from ..telemetry import readhealth
 from ..vision import digits
 from ..vision import screenstate as ss
@@ -338,6 +338,8 @@ CHASE_CHAIN = 3
 BAR_EMPTY = 0.02
 BAR_MOVED = 0.05
 
+# Scaled to the bag where it is used (alive.death_floor: min(this, a quarter
+# of the capacity); first-hour audit F8).
 DEATH_MIN_POLLEN = 1_000
 
 
@@ -2153,7 +2155,9 @@ class FarmLoop:
                 # real death was confirmed at 0.497, so no fraction tells the
                 # two apart) -- so the honey decides first, by the same test
                 # as brain/alive's DeathWatch (honey_says_converted).
-                fell = (best is not None and best > DEATH_MIN_POLLEN
+                # F8: the floor scales with the bag (1,000 on any bag of 4,000+).
+                floor = death_floor(getattr(reading, "capacity", None), DEATH_MIN_POLLEN)
+                fell = (best is not None and best > floor
                         and reading.value < best * DEATH_DROP)
                 rose = (rise_past_trickle(best_honey, self._honey_now(), self.clock())
                         if fell else None)
@@ -2213,7 +2217,7 @@ class FarmLoop:
                     # the Link's fall is believed already (honey, field, what is left)
                     look = reading.value if look is None else min(look, reading.value)
                     banked = gained
-                elif (best is not None and best > DEATH_MIN_POLLEN
+                elif (best is not None and best > floor
                         and reading.value < best * DEATH_DROP):
                     cycle.deaths += 1
                     lost = best - reading.value

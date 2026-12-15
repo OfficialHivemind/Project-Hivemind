@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..world import clock
 from . import mobtable, value
 
 # ---------------------------------------------------------------- Mondo ----
@@ -24,7 +25,8 @@ from . import mobtable, value
 # the first quarter of each hour, when the Mondo Chick comes." brain-research.md
 # section 1: "Mondo has priority from minute 0 to 14 of each UTC hour, if 960 s
 # have passed since the last Mondo buff." Epoch seconds are already UTC, so
-# `now % 3600` gives the minute-of-hour with no timezone handling needed.
+# `now % 3600` gives the minute-of-hour with no timezone handling needed
+# (world/clock.seconds_past_hour, ROADMAP A17).
 MONDO_WINDOW_END_MINUTE = 14
 MONDO_MIN_GAP_SECONDS = 960.0
 # No honey figure for a Mondo kill anywhere in the research or
@@ -121,8 +123,9 @@ class Opportunity:
 
 
 def _mondo(now: float, state: dict) -> Opportunity | None:
-    hour_start = now - (now % 3600.0)
-    minute = (now % 3600.0) / 60.0
+    past = clock.seconds_past_hour(now)
+    hour_start = now - past
+    minute = past / 60.0           # fractional: 14.5 is past the window
     if minute > MONDO_WINDOW_END_MINUTE:
         return None             # outside the window: due now, not "coming up"
     window_end = hour_start + (MONDO_WINDOW_END_MINUTE + 1) * 60.0

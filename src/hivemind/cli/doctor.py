@@ -513,8 +513,8 @@ def calibration() -> list[Check]:
 def state() -> list[Check]:
     from ..world.settings import CONFIG, Settings, stored_keys
 
-    from ..platform.lastserver import (BY_LINK, MY_SERVER, NEEDS_YOUR_OWN, PUBLIC, follow_user,
-                                       share_link)
+    from ..platform.lastserver import (BY_LINK, MY_SERVER, NEEDS_YOUR_OWN, NO_LINK_PUBLIC,
+                                       PUBLIC, follow_user, share_link)
 
     # WHICH SERVER START JOINS is `server.join` (platform/lastserver.target),
     # not the old server.yaml: a fresh install joins "my private server" with
@@ -523,10 +523,15 @@ def state() -> list[Check]:
     settings = Settings()
     join = str(settings.get("server.join") or MY_SERVER)
     if join == BY_LINK and share_link(settings.get("server.link", "")) is None:
+        # ON WINDOWS THAT IS A PUBLIC SERVER (first-hour audit F3): the safe
+        # first-run preset saves "this share link", Windows has no "my private
+        # server" to pick, and with no link Start joins a public server
+        # (lastserver.target, act/bootstrap.WINDOWS_PUBLIC).
         checks = [Check("state", "which server it joins", WARN,
                         f"'{join}', but there is no share link",
                         "paste the link in Settings > Server > Share link to join, or pick "
-                        f"'{MY_SERVER}'. Until then it joins your own private server")]
+                        + (f"'{PUBLIC}'. Until then {NO_LINK_PUBLIC}" if WINDOWS else
+                           f"'{MY_SERVER}'. Until then it joins your own private server"))]
     elif join == MY_SERVER and not WINDOWS:
         # ROADMAP 18c CS3: no check of the account. A WARN while the player
         # never picked it (the default, no server.join in their own file) and

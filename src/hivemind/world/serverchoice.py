@@ -107,3 +107,14 @@ SHARE_LINK_HOW = ("In Roblox: Servers > your private server > Configure > copy t
 # WINDOWS HAS NO DRAWER TO FALL BACK TO: a share link that failed would become
 # a public server with one log line, so the start stops and says this instead.
 LINK_DID_NOT_JOIN = "your share link did not join: copy a new one from Roblox"
+
+
+def next_start(public: bool) -> str:
+    """Where the next start goes after Roblox ended the server or kicked the
+    bot, for the run log's "disconnect:" line (run_farm `next_after_loss`).
+    A player on a public server has no private server to rejoin (first-hour
+    audit F2): their next start joins a public server again, a different one,
+    where a hive is claimed afresh."""
+    if public:
+        return "joins a public server again (a new one, where it claims a hive afresh)"
+    return "rejoins your private server"

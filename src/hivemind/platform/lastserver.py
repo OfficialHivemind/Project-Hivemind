@@ -211,6 +211,7 @@ PUBLIC = _words.PUBLIC
 SEEN_ON_WINDOWS = _words.SEEN_ON_WINDOWS
 SHARE_LINK_HOW = _words.SHARE_LINK_HOW
 WINDOWS = _words.WINDOWS
+next_start = _words.next_start
 readable_link = _words.readable_link
 shown = _words.shown
 windows_choices = _words.windows_choices
@@ -299,3 +300,26 @@ def target(join, link="", name="", *, last=None, failed=None, windows=None) -> T
         return Target(found, "", f"follow me: back to server {found.digest}, the last "
                                  f"one you were in")
     return Target(None, "", f"joining {own}")
+
+
+def lands_public(public_join: bool, public_hop: bool, server, *, windows=None,
+                 attached: bool = False) -> bool:
+    """Is this start in a PUBLIC server, whatever `server.join` says?
+    `public_join` is `target(...).public`, `public_hop` the night's hop and
+    `server` what Start joins by (a ShareLink, a FollowUser, a LastServer or
+    None).
+
+    FOUND IN THE FIRST-HOUR AUDIT (16 Dec 2026, docs/team/first-hour-audit.md
+    F1): the ramp reading was "never trusted on public" only while
+    `server.join` read "a public server". The safe first-run preset saves
+    "this share link", and Windows with no link saved joins a public server
+    (act/bootstrap.WINDOWS_PUBLIC) -- so a new Windows player with no private
+    server stood on a public server the run believed private. A kept game
+    (`attached`) is not decided here: what it joined is not recorded."""
+    if public_join or public_hop:
+        return True
+    if server is not None:
+        return not bool(getattr(server, "private", True))
+    if attached:
+        return False
+    return WINDOWS if windows is None else bool(windows)

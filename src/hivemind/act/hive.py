@@ -640,6 +640,30 @@ TAPS_PER_HALF_TURN = 4
 ROW_SPEED_RANGE = (20.0, 60.0)        # a walking speed outside this is no reading
 ROW_SPEED_AGREE = 0.04                # two readings further apart than this: none
 ROW_SPEED_HOLD = 4.5                  # seconds each way: three pads even at 28 studs a second
+# A TAKEN PAD READS SLOW (docs/team/first-hour-audit.md F4). The ruler assumes
+# every other pad is free: a taken one shows no prompt, so a pair spans three
+# pads and reads 2/3 of the real speed (21 for 32), and both ways cross the
+# same taken pads, so they agree. A reading under this share of the speed the
+# settings give (move.walkspeed x the bee menu's bonus) is neither saved nor
+# used. 2/3 is well under it; a real slower-than-set reading is not: the alt
+# read 27.64 against its setting of 28 (0.99), the Windows PC 30.4-31.5
+# against 32.2 (0.94-0.98).
+ROW_SPEED_MIN_SHARE = 0.8
+
+
+def row_speed_refused(got, setting) -> str | None:
+    """The one line saying a hive-row reading is not kept, or None to keep it:
+    refused when under ROW_SPEED_MIN_SHARE of `setting`, the studs a second
+    the settings give (F4). No setting known: kept, as before."""
+    try:
+        got, setting = float(got), float(setting or 0)
+    except (TypeError, ValueError):
+        return None
+    if setting <= 0 or got >= ROW_SPEED_MIN_SHARE * setting:
+        return None
+    return (f"walk speed: the hive row read {got:.1f} studs/s, under "
+            f"{ROW_SPEED_MIN_SHARE:g} of the {round(setting, 1):g} the settings give "
+            f"— not kept (a taken pad between prompts reads slow)")
 
 
 def row_walkspeed(onsets) -> float | None:

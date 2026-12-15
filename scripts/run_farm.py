@@ -47,6 +47,7 @@ from hivemind.act import hiverow                    # noqa: E402
 from hivemind.act import beacon                     # noqa: E402
 from hivemind.brain import stash as stash_mod           # noqa: E402
 from hivemind.brain import converteruse                  # noqa: E402
+from hivemind.brain import travelplan                    # noqa: E402
 from hivemind.brain import itemreport                    # noqa: E402
 from hivemind.brain import nightplan                     # noqa: E402
 from hivemind.vision import hotbar_items                # noqa: E402
@@ -59,7 +60,8 @@ from hivemind.act.respawn import (bag_is_empty_enough,             # noqa: E402
 from hivemind.brain.vlm import from_settings as core_vlm_from_settings  # noqa: E402
 from hivemind.brain.alive import (CLIENT_WAIT_AT_MOST, DeathWatch, SessionCap,
                                   WorldGuard, field_after_death,
-                                  small_bag_fall_unproven, walk_home_death_counts)
+                                  bag_scaled, small_bag_fall_unproven,
+                                  walk_home_death_counts)
 from hivemind.brain.controls import (Controls, FocusGuard, GuardedInput as CoreGuardedInput,
                                      window_size_check)
 from hivemind.brain.decide import (ROUTER_ALIASES, Situation, TRAVEL_FAILURES_TO_GIVE_UP,
@@ -245,6 +247,7 @@ from hivemind.vision import screenstate as ss           # noqa: E402
 from hivemind.world.settings import (Settings, migrate_secrets, schedule_paused,  # noqa: E402
                                      schedule_windows, trip_config)
 from hivemind.world.timers import load_guards              # noqa: E402
+from hivemind.world import clock as clock_mod             # noqa: E402
 from hivemind.world import userpatterns                      # noqa: E402
 from hivemind.world import aimode                            # noqa: E402
 from hivemind.act import bugrun                         # noqa: E402
@@ -528,6 +531,13 @@ MICRO_FILE = ROOT / "var" / "micro_converter.json"
 # LOOK-ONLY: False only prints "converter would: ..." once a trip (b13_look);
 # it presses nothing and changes no decision -- `micro_convert` still decides.
 B13_LIVE = False
+# B10 (ROADMAP): THE SHORTEST ORDER FOR A BATCH OF DUE ERRANDS, by measured legs
+# (brain/travelplan: each route's skill-book median -- the walk or the red
+# cannon flight -- and RESOURCES_RESPAWN_SECONDS back to the hive). LOOK-ONLY:
+# False only prints "route would: ..." once a batch of 2+ places (b10_look); it
+# walks nothing and changes no order -- `_next_usable` and brain/value still
+# decide. Blue/Yellow cannons, the Parachute and the Glider are not modelled.
+B10_LIVE = False
 # A STRANDED BAG UNDER THIS GOES WITH A RESPAWN, not a Micro-Converter: MEASURED
 # 2026-10-07 (run-732), two rescues spent on about 300,000 pollen each
 # after errands -- ~0.3M honey each, less than a converter does on a full
@@ -1873,6 +1883,13 @@ OUTBOUND_BAG_FRESH_SECONDS = 3.0
 # (50,000): under it the planner sets off with the bag unconverted, so a death
 # with only that leftover proves nothing (the review of 2026-10-02).
 DEATH_PROVES_FIELD = 55_000
+# SCALED TO THE BAG (docs/team/first-hour-audit.md F9): a new player's whole bag
+# (200, then 750) is under 55,000, so no death of theirs ever proved a field.
+# It stays 1.1 x what the planner lets a bag set off unconverted with
+# (decide.WORTH_PROTECTING_SHARE 0.5 of the bag), so 0.55 of the bag: 110 of a
+# 200 bag, 412 of a 750 one; every bag of 100,000 or more keeps 55,000 exactly,
+# and so does an unknown capacity.
+DEATH_PROVES_FIELD_SHARE = 0.55
 
 # THE BUG RUNS' RESPAWN TIMERS AND RUN RECORDS (act/bugrun, DESIGN 8do), and
 # the knowledge base the runs are planned from. In var/ like the errand log,
@@ -3588,12 +3605,22 @@ def main() -> int:
     print(f"  walkspeed: move.walkspeed {walkspeed:g} x {speed_bonus:g} = "
           f"{walkspeed * speed_bonus:.1f} -- {speed_why}", flush=True)
     walkspeed *= speed_bonus
+    # What the settings give, kept for the hive row's guard (act/hive
+    # .row_speed_refused, first-hour audit F4).
+    settings_walkspeed = walkspeed
     # ...AND THE SPEED MEASURED ON THE HIVE ROW (act/hive.measure_walkspeed,
     # written after a claim) is the speed, over the setting and the bee menu:
-    # it is the character's own, gear and gifted bees included.
+    # it is the character's own, gear and gifted bees included. One read
+    # across a taken pad (under ROW_SPEED_MIN_SHARE of the settings') is not.
     try:
         _measured = json.loads(WALKSPEED_FILE.read_text())
-        if time.time() - float(_measured.get("at", 0)) < WALKSPEED_KEEP_S:
+        _refused = hive_mod.row_speed_refused(_measured.get("studs_per_s"),
+                                              settings_walkspeed)
+        if time.time() - float(_measured.get("at", 0)) >= WALKSPEED_KEEP_S:
+            pass
+        elif _refused:
+            print(f"  {_refused}", flush=True)
+        else:
             walkspeed = float(_measured["studs_per_s"])
             print(f"  walkspeed: {walkspeed:.1f} measured on the hive row "
                   f"({time.strftime('%d %b', time.localtime(float(_measured['at'])))}), "
@@ -4086,6 +4113,16 @@ def main() -> int:
                      f" — WRONG SERVER: picked {hop_pick.digest}"), flush=True)
         except Exception as exc:
             print(f"  server hop: could not read the server ({exc})", flush=True)
+    # A PUBLIC SERVER, WHATEVER server.join SAYS (lastserver.lands_public;
+    # docs/team/first-hour-audit.md F1): the safe first-run preset saves "this
+    # share link", and on Windows no link saved is a public server.
+    try:
+        on_public = (lastserver.lands_public(public_join, public_hop, server,
+                                             windows=current_platform.WINDOWS,
+                                             attached=getattr(ready, "attached", False))
+                     or str(settings.get("server.join") or "") == lastserver.PUBLIC)
+    except Exception:
+        on_public = str(settings.get("server.join") or "") == lastserver.PUBLIC
     # WHEN THIS SERVER SESSION BEGAN, for the Wealth Clock -- whose hour is
     # counted from the join (CLOCK_FROM_JOIN_SECONDS).
     joined_at = (float(ready.joined_at) if getattr(ready, "attached", False)
@@ -4808,11 +4845,14 @@ def main() -> int:
         next_after_loss = {
             "network": "the network dropped: the next start waits for the "
                        "internet before it launches the game",
-            "shutdown": f"Roblox shut the server down: the next start rejoins your "
-                        f"private server {startfails.SHUTDOWN_REJOIN_S:.0f}s after "
+            # WHERE THE NEXT START GOES (serverchoice.next_start): a player on a
+            # public server has no private server to rejoin (first-hour audit F2)
+            "shutdown": f"Roblox shut the server down: the next start "
+                        f"{lastserver.next_start(on_public)} "
+                        f"{startfails.SHUTDOWN_REJOIN_S:.0f}s after "
                         f"the end, the time it takes to come back",
             "idle": "Roblox kicked the bot for 20 min idle (the bot was stuck): "
-                    "the next start rejoins your private server at once",
+                    f"the next start {lastserver.next_start(on_public)} at once",
             "elsewhere": "your account joined Roblox on another device -- the bot "
                          "stops; start it again when you're done",
         }
@@ -5013,6 +5053,15 @@ def main() -> int:
 
         # WHEN THE LAST DEATH WAS SEEN, monotonic; see `on_death` and `settled`.
         dead = {"at": -1e9}
+
+        def bag_capacity():
+            """The bag's capacity last read off a legible counter (FarmLoop
+            ._last_capacity), or None: unknown, or the loop not built yet.
+            The death rules scale with it (first-hour audit F9)."""
+            try:
+                return getattr(loop, "_last_capacity", None)
+            except NameError:
+                return None
 
         # `hud` is built further down, so the reader is late-bound the same
         # way the incident recorder is. Referring to it directly here raised
@@ -6147,10 +6196,14 @@ def main() -> int:
             free pad before it is claimed (act/hive.measure_walkspeed: 18 s
             of `a` and `d`; sweep_and_claim `before_claim`). Kept in
             WALKSPEED_FILE; used at once when it is over 4% from what the
-            settings gave."""
+            settings gave. A reading under hive_mod.ROW_SPEED_MIN_SHARE of
+            what the settings give is neither (first-hour audit F4)."""
             nonlocal walkspeed
             try:
-                last = float(json.loads(WALKSPEED_FILE.read_text()).get("at", 0))
+                saved = json.loads(WALKSPEED_FILE.read_text())
+                last = float(saved.get("at", 0))
+                if hive_mod.row_speed_refused(saved.get("studs_per_s"), settings_walkspeed):
+                    last = 0.0            # a refused reading is no reading: measure again
             except (OSError, ValueError, TypeError, AttributeError):
                 last = 0.0
             if time.time() - last < WALKSPEED_AGAIN_S or stop.is_set():
@@ -6174,6 +6227,10 @@ def main() -> int:
                 one = [v for v in (ways.get("left"), ways.get("right")) if v is not None]
                 if len(one) != 1:
                     return
+                refused = hive_mod.row_speed_refused(one[0], settings_walkspeed)
+                if refused:
+                    print(f"    {refused}", flush=True)
+                    return
                 try:
                     from hivemind.files import atomic_write
                     try:
@@ -6195,6 +6252,10 @@ def main() -> int:
                     return
                 why = (f"one way only, the last {hive_mod.ONE_WAY_RUNS} runs alike: "
                        f"{kept['one_way']}")
+            refused = hive_mod.row_speed_refused(got, settings_walkspeed)
+            if refused:
+                print(f"    {refused}", flush=True)
+                return
             try:
                 from hivemind.files import atomic_write
                 atomic_write(WALKSPEED_FILE, json.dumps(
@@ -6344,9 +6405,16 @@ def main() -> int:
                 # 0 converts, every bag thrown away by a respawn. With one field
                 # (the safe first-run preset) that is a run that earns nothing
                 # until the hourly probe. A fresh claim starts the strikes again.
+                # AND THE WALKS OUT'S (first-hour audit F10): `travel_failures`
+                # earned from the last pad carried over, and AI mode gives a
+                # field up at four (decide TRAVEL_FAILURES_TO_GIVE_UP). Cleared
+                # here the same way; the line below still names only the
+                # walk-home strikes, so nothing new is said.
                 try:
                     cleared = []
                     for name, note in notes.notes.items():
+                        if int(getattr(note, "travel_failures", 0) or 0):
+                            note.travel_failures = 0
                         if int(note.home_failures or 0) or int(note.sight_failures or 0):
                             note.home_failures = 0
                             note.sight_failures = 0
@@ -8791,7 +8859,8 @@ def main() -> int:
                         and walk_home_death_counts(
                             last_plan.get("died_at"), entered,
                             last_plan.get("died_lost"),
-                            field_after_death(notes, last_plan.get("died_at") or 0.0)))
+                            field_after_death(notes, last_plan.get("died_at") or 0.0),
+                            capacity=bag_capacity()))
             if fell:
                 notes.home_failed(came_from)
                 if probing:
@@ -9345,7 +9414,7 @@ def main() -> int:
                               place, stopped=stop.is_set,
                               on_note=lambda t: print(f"    {t}", flush=True)))
         try:
-            if str(settings.get("server.join") or "") == lastserver.PUBLIC:
+            if on_public:
                 journey.slot_readings_untrusted = ("on a public server other players on "
                                                    "the row stop the walk to the ramp early")
         except Exception:
@@ -10824,6 +10893,7 @@ def main() -> int:
                             if decide.PLANNER_V2_LIVE and arm == "v2":
                                 v2_pick = top_v2[0]
                         draw = decide.v2_explore(v2, v2_stats, EXPLORE_FIELD, float(pollen or 0),
+                                                 worth=decide.worth_protecting_for(capacity),
                                                  chosen=decision.field)
                         if draw:
                             live = decide.PLANNER_EXPLORE_LIVE and v2_pick is None
@@ -12404,7 +12474,8 @@ def main() -> int:
             # rose to 2. Pollen rises only on a field (DEATH_PROVES_FIELD).
             gathered = cycle.pollen_gathered
             lost = int(last_plan.get("died_lost") or 0) if last_plan.get("died_at") else 0
-            if lost >= DEATH_PROVES_FIELD and (gathered or 0) < lost:
+            proves = bag_scaled(DEATH_PROVES_FIELD, DEATH_PROVES_FIELD_SHARE, bag_capacity())
+            if lost >= proves and (gathered or 0) < lost:
                 gathered = lost
                 narrate(Log(message=(
                     f"the death this trip took {lost:,} pollen gathered before it, "
@@ -15185,6 +15256,37 @@ def main() -> int:
             except Exception as exc:
                 narrate(Log(message=f"value: not scored ({exc})", source="errands"))
 
+        def b10_look() -> None:
+            """B10, LOOK-ONLY (B10_LIVE False): one line a batch saying in what
+            order the due places would be shortest by MEASURED legs
+            (brain/travelplan), against the order the chain takes them today
+            (`_next_usable`'s). Reads only; never walks, presses or reorders.
+            A leg is the cheapest measured way between two places: a route's
+            skill-book median (the walk, or the red cannon flight), or to the
+            hive RESOURCES_RESPAWN_SECONDS (the chain respawns home after each
+            place); two places with no route between them go via the hive."""
+            due, seen = [], set()
+            while len(due) < len(PLACE_ROUTES):
+                name, _expect, _hours = _next_usable(skip=seen)
+                if name is None:
+                    break
+                seen.add(name)
+                due.append(name)
+            if len(due) < 2:
+                return
+
+            def median(route):
+                return getattr(skill_book.get(str(route)), "median_seconds", None)
+
+            edges = list(router.edges)
+
+            def leg(a, b):
+                return travelplan.measured_leg(a, b, edges, median,
+                                               respawn_s=RESOURCES_RESPAWN_SECONDS)
+            said = travelplan.line(travelplan.judge("hive", due, leg))
+            if said:
+                narrate(Log(message=said, source="errands"))
+
         def use_a_place(cycle, only=None, visited=None) -> bool:
             """True when it walked somewhere. See `one_errand`.
 
@@ -15200,6 +15302,13 @@ def main() -> int:
             # line, when the call sat only in one_errand's loop).
             if only is None and not visited:
                 shadow_value()
+                # B10, LOOK-ONLY: the batch's shortest order by measured legs,
+                # one line; it reorders nothing (B10_LIVE).
+                if not B10_LIVE:
+                    try:
+                        b10_look()
+                    except Exception as exc:
+                        print(f"  route would: could not judge ({exc})", flush=True)
             name, picker = None, "fixed"
             # B3 + B4: the best place a second first (Smith's rule, value.order),
             # and none whose priced value is below gathering (Q <= 0). Unpriced
@@ -15800,7 +15909,7 @@ def main() -> int:
             Stick Bug Challenge start would do (act/stickbug.would). Look-only
             while STICK_BUG_LIVE is False: nothing walks or clicks, and the
             live start is not written yet (docs/pending/stickbug-x5.md)."""
-            got = stickbug_mod.would(settings, time.gmtime().tm_min)
+            got = stickbug_mod.would(settings, clock_mod.minute_of_hour())
             if got is None:
                 return
             line = got[1]
@@ -17641,7 +17750,9 @@ def main() -> int:
             if not vichunt_mod.VIC_HOP_LIVE:
                 narrate(Log(message=vichunt_mod.plan_line(
                     [f.node.replace("_", " ") for f in fields],
-                    hop_mod.in_public(hop_mod.load(HOP_FILE)), known.max_level), source="errands"))
+                    # a public join is a public server too (first-hour audit F1)
+                    hop_mod.in_public(hop_mod.load(HOP_FILE)) or on_public,
+                    known.max_level), source="errands"))
             result, where, walked = "", "", False
             # THE THREAT WATCH STANDS DOWN, as for a bug run (`bugrun_box`
             # "going"): the bar it would cut the dodge for is the one we came for

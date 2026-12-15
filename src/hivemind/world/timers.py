@@ -39,6 +39,7 @@ from pathlib import Path
 import yaml
 
 from ..datapaths import data
+from . import clock
 
 DEFAULT_PATH = data("world", "timers.yaml")
 MIN_OBSERVATIONS = 3          # before an observed cooldown overrides the file
@@ -300,7 +301,7 @@ class FieldGuard:
     The hour is UTC's, like every clock in this module -- the game keeps the
     full hour, "not in time zones that are a fractional number of hours away
     from UTC" (the wiki, on the Mondo Chick) -- so `now % 3600` is the time
-    past it. The Mondo Chick on Mountain Top is the one measured; see its
+    past it (world/clock.seconds_past_hour). The Mondo Chick on Mountain Top is the one measured; see its
     entry in data/world/timers.yaml."""
     id: str
     name: str
@@ -310,7 +311,7 @@ class FieldGuard:
 
     def visit(self, now: float) -> tuple[float, float]:
         """(arrives, leaves) of the visit under way at `now`, else the next."""
-        arrives = now - now % 3600.0 + self.minute * 60.0
+        arrives = now - clock.seconds_past_hour(now) + self.minute * 60.0
         if now < arrives - 3600.0 + self.stays_s:
             arrives -= 3600.0          # last hour's visit, not over yet
         elif now >= arrives + self.stays_s:

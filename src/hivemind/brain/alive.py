@@ -384,6 +384,33 @@ class WorldGuard:
 # (`check`).
 DEATH_DROP = 0.5
 DEATH_MIN_POLLEN = 1_000
+# A NEW PLAYER'S BAG HOLDS 200, THEN 750 (docs/team/first-hour-audit.md F8),
+# so a floor of 1,000 never let a death in the field be seen. The floor is
+# min(DEATH_MIN_POLLEN, a quarter of the bag) when the HUD has read the
+# capacity: 50 of a 200 bag, 187 of a 750 one, and the old 1,000 for every bag
+# of 4,000 or more (the owner's million-pollen bags exactly as before). A
+# quarter, not less: under it a handful of pollen and one digit misread make a
+# "fall"; the drop must still be under DEATH_DROP of the best and survive a
+# second look (`check`) and the death proof, which do not change.
+DEATH_MIN_SHARE = 0.25
+
+
+def bag_scaled(old: int, share: float, capacity) -> int:
+    """`min(old, share x capacity)` when the bag's capacity is known (a
+    positive number), else `old` -- so a bag of `old / share` or more gets the
+    old figure exactly (first-hour audit F8/F9)."""
+    try:
+        cap = int(capacity or 0)
+    except (TypeError, ValueError):
+        return int(old)
+    if cap <= 0:
+        return int(old)
+    return min(int(old), max(1, int(share * cap)))
+
+
+def death_floor(capacity, floor: int = DEATH_MIN_POLLEN) -> int:
+    """The least a bag must have held for a fall to be a death (F8)."""
+    return bag_scaled(floor, DEATH_MIN_SHARE, capacity)
 # What a death leaves in the bag, at most, and what a Conversion Link leaves,
 # at least. MEASURED (run-654/655, 2026-10-05): real deaths -- the compass at
 # the hive a second later -- read 11,717-15,570 at the first read after the
@@ -568,15 +595,25 @@ def field_after_death(notes, died_at: float) -> str | None:
 # DEATH_PROVES_FIELD: 16 of the 18 lost 1.4-6.8M, the other two 3,793 and
 # 7,043) and that no feed line since has contradicted (A28).
 WALK_HOME_DEATH_MIN_LOST = 55_000
+# SCALED TO THE BAG (first-hour audit F9): a new player's whole bag (200, 750)
+# is under 55,000, so no death on a walk home ever counted. The figure is
+# 1.1 x decide.WORTH_PROTECTING (a death must take more than the planner lets a
+# bag set off unconverted with), so its share is 1.1 x decide's
+# WORTH_PROTECTING_SHARE (0.5): 0.55 of the bag, 110 of a 200 bag and 412 of a
+# 750 one; every bag of 100,000 or more keeps 55,000 exactly.
+WALK_HOME_DEATH_MIN_SHARE = 0.55
 
 
-def walk_home_death_counts(died_at, entered: float, lost, field_since) -> bool:
+def walk_home_death_counts(died_at, entered: float, lost, field_since,
+                           capacity=None) -> bool:
     """Should the death that cut a walk home short count as that walk's miss?
     `died_at` the death's stamp (on_death, only on an empty bag) or None,
     `entered` when the walk home began (same clock), `lost` the pollen it
-    took, `field_since` field_after_death's answer."""
+    took, `field_since` field_after_death's answer, `capacity` the bag's
+    (None: unknown, the old 55,000)."""
+    least = bag_scaled(WALK_HOME_DEATH_MIN_LOST, WALK_HOME_DEATH_MIN_SHARE, capacity)
     return (died_at is not None and float(died_at) >= float(entered)
-            and int(lost or 0) >= WALK_HOME_DEATH_MIN_LOST and not field_since)
+            and int(lost or 0) >= least and not field_since)
 
 
 # A FALL THAT ENDS A TRIP WHILE IT LEAVES A SMALL BAG WELL FILLED (A9, rule D3,
@@ -782,8 +819,8 @@ class DeathWatch:
             self.best = value
             self._honey_before(now)
             return False
-        if self.best < self.floor:
-            return False                  # too little at stake to tell
+        if self.best < death_floor(getattr(reading, "capacity", None), self.floor):
+            return False                  # too little at stake to tell (F8: scaled to the bag)
         if value > self.best * self.drop:
             self._pending = None
             # A FALL THAT IS NOT A DEATH MOVES THE BASELINE DOWN WITH IT.
@@ -919,8 +956,9 @@ class DeathWatch:
             self._retreat_would(now, bag)
 
     def _retreat_would(self, now: float, bag: int) -> None:
-        from .decide import WORTH_PROTECTING
-        if bag < WORTH_PROTECTING or not retreat_due(self._health):
+        from .decide import worth_protecting_for
+        capacity = getattr(self.last_reading, "capacity", None)
+        if bag < worth_protecting_for(capacity) or not retreat_due(self._health):
             return
         (_, before), (_, health) = self._health[-2:]
         if RETREAT_LIVE:
