@@ -29,10 +29,21 @@
 >
 > If the Releases page only shows the UI Preview, the beta has not been posted
 > there yet. Check back soon, or watch the repository to be told.
+
+> [!WARNING]
+> **Hivemind is not fully working yet.** It is a beta, still being built and
+> tested. It farms on its own on other people's accounts and PCs, public
+> servers included, but it still makes mistakes. For example:
 >
-> **It is a beta.** It works on other people's accounts and PCs, on public
-> servers too, but expect rough edges and test on an account you do not mind
-> risking first.
+> - It can wander off its field while gathering, then lose the bag on the way
+>   home.
+> - On slow PCs (low frame rate) its walking is less accurate.
+> - Some features only watch and write what they would do; they do not act yet.
+> - Settings and behaviour can change between builds.
+>
+> **Use it on an account you do not mind risking**, keep an eye on it, and
+> tell us what goes wrong. Bots and macros can break Roblox's rules, and
+> Roblox can ban an account that uses one.
 
 <sub>Hivemind is an unofficial fan project. It is not made, endorsed or
 supported by Roblox Corporation or by Onett, the creator of Bee Swarm
