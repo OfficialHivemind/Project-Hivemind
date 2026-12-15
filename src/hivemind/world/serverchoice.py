@@ -31,6 +31,13 @@ JOIN_CHOICES = [MY_SERVER, BY_LINK, BY_NAME, FOLLOW_ME, PUBLIC]
 # account, a new tester just reads it before the drawer fails on them.
 NEEDS_YOUR_OWN = (f"this needs a Bee Swarm private server of your own; without "
                   f"one pick '{PUBLIC}'")
+# THE BLANK FIRST PICK (ROADMAP 18c CS3, the lead, 15 Dec 2026): on Linux,
+# until the player's own settings file holds `server.join`, the first-run
+# window's server choice starts on this and Check and start refuses with
+# PICK_SERVER_FIRST. Never saved: picking a real choice saves that.
+PICK_ONE = "— pick one —"
+PICK_SERVER_FIRST = (f"Pick which server Start joins first (About your account): "
+                     f"'{MY_SERVER}' — {NEEDS_YOUR_OWN}.")
 # Said by the Servers drawer's failure (act/join): where the choice is. "If":
 # the same failure happens now and then on an account that has one.
 NO_PRIVATE_SERVER = (f'if you have no Bee Swarm private server, pick "{PUBLIC}" in '

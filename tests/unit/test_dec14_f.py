@@ -10,6 +10,7 @@ import hivemind
 from hivemind.cli import doctor, doctor_win as dw
 from hivemind.cli.doctor import FAIL, OK, WARN, Check
 from hivemind.platform import lastserver
+from hivemind.world import serverchoice
 from hivemind.platform.win import memory as win_memory
 
 REPO = pathlib.Path(hivemind.__file__).resolve().parents[2]
@@ -118,7 +119,7 @@ def test_it_is_the_last_thing_report_adds():
 
 # ---- AJ ---------------------------------------------------------------------
 
-def account_box(values, windows=False):
+def account_box(values, windows=False, picked=None):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
     from PySide6.QtWidgets import QApplication
@@ -132,15 +133,24 @@ def account_box(values, windows=False):
             self.saved[key] = value
     Panel.values = values
     Panel.saved = {}
-    return AccountBox(Panel(), windows=windows), Panel, _app
+    # CS3 (15 Dec): "picked" = server.join in the user's own file; here,
+    # in the values given (never this PC's own file)
+    picked = "server.join" in values if picked is None else picked
+    return AccountBox(Panel(), windows=windows, picked=picked), Panel, _app
 
 
 def test_the_first_run_has_the_server_choice_with_the_line_under_it():
     from hivemind.gui import theme
+    # CHANGED 15 Dec (CS3 blank first pick): a player who never picked starts
+    # on the blank, not on "my private server"; one who picked sees the two
     box, panel, _app = account_box({})
     assert [box.server.itemText(i) for i in range(box.server.count())] == [
+        serverchoice.PICK_ONE, lastserver.MY_SERVER, lastserver.PUBLIC]
+    assert box.server.currentText() == serverchoice.PICK_ONE and box.needs_pick()
+    chose, _p, _a = account_box({"server.join": lastserver.MY_SERVER})
+    assert [chose.server.itemText(i) for i in range(chose.server.count())] == [
         lastserver.MY_SERVER, lastserver.PUBLIC]
-    assert box.server.currentText() == lastserver.MY_SERVER
+    assert chose.server.currentText() == lastserver.MY_SERVER and not chose.needs_pick()
     assert box.server_hint.text() == ("This needs a Bee Swarm private server of your own; "
                                       "without one pick 'a public server'.")
     assert lastserver.NEEDS_YOUR_OWN[1:] in box.server_hint.text()

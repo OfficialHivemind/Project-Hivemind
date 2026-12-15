@@ -181,9 +181,10 @@ class AccountBox(QFrame):
     window's settings (`settings.set_value`, the one way to save). Without
     one (a test's stand-in window) it shows the defaults and saves nothing."""
 
-    def __init__(self, settings=None, windows: bool | None = None):
+    def __init__(self, settings=None, windows: bool | None = None,
+                 picked: bool | None = None):
         super().__init__()
-        from ..world.settings import defaults
+        from ..world.settings import defaults, stored_keys
         self.windows = os.name == "nt" if windows is None else windows
         self.setObjectName("Panel")
         self.settings = settings
@@ -224,8 +225,8 @@ class AccountBox(QFrame):
         # private server met the default only when the Servers drawer failed.
         # The two choices that need nothing typed; a share link or a named
         # server stays in Settings > Server and is shown here if already set.
-        from ..world.serverchoice import (readable_link, BY_LINK, MY_SERVER, NEEDS_YOUR_OWN, PUBLIC,
-                                           SHARE_LINK_HOW, windows_shows)
+        from ..world.serverchoice import (readable_link, BY_LINK, MY_SERVER, NEEDS_YOUR_OWN,
+                                           PICK_ONE, PUBLIC, SHARE_LINK_HOW, windows_shows)
         self.no_link = ""
         row = QHBoxLayout()
         row.addWidget(QLabel("Which server Start joins"))
@@ -237,9 +238,21 @@ class AccountBox(QFrame):
             # what Start will DO (serverchoice.windows_shows); shown, not saved
             current, self.no_link = windows_shows(
                 current, readable_link(values.get("server.link") or ""))
+        # NEVER PICKED, on Linux: start on a blank the player must change
+        # (Check and start refuses on it). "Picked" is the user's own file
+        # holding server.join (world/settings.stored_keys), not `values`,
+        # which the settings panel fills with every default.
+        # A stand-in window with no settings saves nothing, so it has
+        # nothing to ask (and a test never reads this PC's own file).
+        if picked is None:
+            picked = settings is None or "server.join" in stored_keys()
+        self.blank = not self.windows and not picked
+        if self.blank:
+            offered, current = [PICK_ONE] + offered, PICK_ONE
         self.server.addItems(offered + ([] if current in offered else [current]))
         self.server.setCurrentText(current)
-        self.server.currentTextChanged.connect(lambda v: self._save("server.join", str(v)))
+        self.server.currentTextChanged.connect(
+            lambda v: v == PICK_ONE or self._save("server.join", str(v)))
         row.addWidget(self.server)
         row.addStretch(1)
         box.addLayout(row)
@@ -267,6 +280,11 @@ class AccountBox(QFrame):
             self.public_note.setWordWrap(True)
             self.public_note.setStyleSheet(f"color: {theme.S_DIM}; font-size: 12px;")
             box.addWidget(self.public_note)
+
+    def needs_pick(self) -> bool:
+        """Is the server choice still the blank first pick?"""
+        from ..world.serverchoice import PICK_ONE
+        return self.server.currentText() == PICK_ONE
 
     def _save(self, key: str, value) -> None:
         if self.settings is not None:
@@ -483,6 +501,11 @@ class FirstRunWindow(QWidget):
         if self.login is not None:
             self.start.set_state("bad", "Press Done in step 2 first: the game can "
                                         "only run once.")
+            return False
+        if self.account.needs_pick():
+            from ..world.serverchoice import PICK_SERVER_FIRST
+            self.start.set_state("bad", PICK_SERVER_FIRST)
+            self.say("✗ " + PICK_SERVER_FIRST)
             return False
         from ..cli import doctor
         checks = (self.doctor_run or doctor.run)()

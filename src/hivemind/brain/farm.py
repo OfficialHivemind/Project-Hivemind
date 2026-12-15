@@ -475,6 +475,7 @@ class HudReader:
         # of a run keep their frame and the text read. Look-only.
         self.keeper: Any = None
         self._looked: Any = None      # the frame the last read was made from
+        self._roi: Any = None         # (x, y, w, h) of the counter last read
 
     def pollen(self) -> Reading:
         """The backpack, as `current/capacity`.
@@ -503,7 +504,27 @@ class HudReader:
                                      r.text, r.score)
             except Exception:
                 pass
+        if r.state is Read.UNREADABLE:
+            self._keep_unsure(counter, r)
         return r
+
+    def _keep_unsure(self, counter: str, r: Reading) -> None:
+        """ROADMAP T1: the unreadable counter's own pill (never the frame)
+        to telemetry/unsure, kept only while learn.keep_unsure is on. The
+        Honey and Pollen pills hold digits only. Never raises."""
+        try:
+            from ..telemetry import unsure
+            if not unsure.ENABLED or self._looked is None or self._roi is None:
+                return
+            x, y, w, h = self._roi
+            crop = self._looked[y:y + h, x:x + w]
+            unsure.keep(f"hud_{counter}", crop, r.text,
+                        f"the {counter} counter did not parse (score {r.score:.2f})"
+                        if isinstance(r.score, (int, float)) else
+                        f"the {counter} counter did not parse",
+                        box=self._roi, frame_shape=getattr(self._looked, "shape", None))
+        except Exception:
+            pass
 
     # ---- internals --------------------------------------------------------
     def _frame(self):
@@ -517,6 +538,7 @@ class HudReader:
     def _read(self, region: tuple[int, int, int, int], fraction: bool) -> Reading:
         frame = self._frame()
         self._looked = frame
+        self._roi = None
         if frame is None:
             return Reading(Read.NO_FRAME)
         try:
@@ -531,6 +553,7 @@ class HudReader:
             return Reading(Read.NO_TEMPLATES)
 
         x, y, w, h = ss.hud_region(frame, region)
+        self._roi = (x, y, w, h)
         roi = frame[y:y + h, x:x + w]
         if getattr(roi, "size", 0) == 0:
             return Reading(Read.NO_HUD)

@@ -31,3 +31,11 @@ def test_an_untrusted_slot_is_left_alone():
     j = _journey()
     j.slot_trusted = False
     assert j.walk_out_result(False) == "" and j.walk_out_result(False) == ""
+
+
+def test_a_dropped_slot_is_remembered():
+    j = _journey()
+    j.walk_out_result(False)
+    j.walk_out_result(False)
+    assert 2 in j._bad_slots
+

@@ -1159,6 +1159,27 @@ class Journey:
                     # ramp (act/routes._slot_for).
                     self.runner.hive_slot_near = max(1, min(HIVE_SLOTS, int(
                         math.floor(middle + 0.5))))
+                if agreed and getattr(self, "slot_readings_untrusted", ""):
+                    # ON A PUBLIC SERVER THE RAMP IS NOT A RULER. MEASURED
+                    # 2026-12-15 on the alt: one public pad read 1.0, 3.3, 2.3,
+                    # 1.8, 3.0, 1.9, 3.4, 1.1, 2.1, 4.2 and 1.5 at the ramp over
+                    # six runs -- other players and their things on the row stop
+                    # the walk early ("pushed against something for 2-3s") -- and
+                    # every trusted slot sent walks out wide, while feeling for
+                    # the ramp each trip kept landing. So the reading is said and
+                    # never trusted there.
+                    self._say(f"measured the hive slot at the ramp: slot {reading} "
+                              f"({[round(x, 1) for x in recent]}) — not trusted: "
+                              f"{self.slot_readings_untrusted}; feeling for the ramp "
+                              f"each trip instead")
+                    self._slot_reads = []
+                    reading, agreed = None, False
+                if agreed and reading in getattr(self, "_bad_slots", ()):
+                    self._say(f"measured the hive slot at the ramp: slot {reading} "
+                              f"again, which sent walks wide earlier this session — "
+                              f"not trusted; feeling for the ramp instead")
+                    self._slot_reads = []
+                    reading, agreed = None, False
                 if reading is not None and not agreed:
                     # ONE READING IS NOT A FACT. MEASURED 2026-10-08
                     # (run-753): one walk to the ramp read slot 2 and was
@@ -1307,6 +1328,12 @@ class Journey:
         if self._trusted_misses < self.TRUSTED_SLOT_MISSES:
             return ""
         slot = self.hive_slot
+        # AND NOT THE SAME SLOT AGAIN. MEASURED 2026-12-15, alt run 035: dropped
+        # at slot 2, re-read [1.9, 4.3, 2.0], the middle 2.0 trusted again, and
+        # the next three walks out missed and the run stopped itself. A slot
+        # that sent walks wide stays untrusted this session; feeling for the
+        # ramp is what had been landing.
+        self._bad_slots = set(getattr(self, "_bad_slots", set())) | {slot}
         self.slot_trusted = False
         self._slot_reads = []
         self._trusted_misses = 0

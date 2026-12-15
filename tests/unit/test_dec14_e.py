@@ -100,9 +100,12 @@ def test_the_line_names_the_public_choice():
     assert lastserver.PUBLIC in lastserver.JOIN_CHOICES
 
 
-def checks_for(monkeypatch, join, windows):
+def checks_for(monkeypatch, join, windows, picked=True):
     from hivemind.world import settings as settings_mod
     monkeypatch.setattr(doctor, "WINDOWS", windows)
+    # CS3 (15 Dec): was server.join chosen in the user's own file? Not this PC's.
+    monkeypatch.setattr(settings_mod, "stored_keys",
+                        lambda path=None: frozenset({"server.join"} if picked else ()))
     real = settings_mod.Settings.get
     monkeypatch.setattr(settings_mod.Settings, "get",
                         lambda self, key, default=None:

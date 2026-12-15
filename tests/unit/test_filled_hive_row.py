@@ -39,3 +39,9 @@ def test_a_hive_painted_round_its_cells_is_the_row_too():
     """The alt's next public pad (15 Dec): 14-17 cells, under the cell count,
     and edges per thousand yellow of 736."""
     assert hive.filled_hive_in_view(_shot("public-painted-row.jpg"))[0]
+
+
+def test_a_filled_hive_only_partly_on_screen_is_the_row():
+    """Alt run 041, 15 Dec: 18,803 yellow px, under the 20,000 the edge count
+    asked; three walks home gave up there with the bag."""
+    assert hive.filled_hive_in_view(_shot("public-partial-row.jpg"))[0]

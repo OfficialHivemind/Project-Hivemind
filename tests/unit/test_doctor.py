@@ -128,6 +128,8 @@ def test_server_check_reads_server_join(monkeypatch):
             def get(self, key, fallback=None):
                 return values.get(key, fallback)
         monkeypatch.setattr(settings_mod, "Settings", Fake)
+        # the user's own file holds exactly these keys (CS3: "never picked")
+        monkeypatch.setattr(settings_mod, "stored_keys", lambda path=None: frozenset(values))
         return doctor.state()[0]
 
     # the line is Linux's (Windows joins by share link); this file also runs on Windows
@@ -136,7 +138,8 @@ def test_server_check_reads_server_join(monkeypatch):
     # still OK, and it now SAYS what that choice needs (ROADMAP 18c CS3, 14 Dec:
     # the doctor said OK and the join failed late for an account with none)
     from hivemind.platform import lastserver
-    assert fresh.status == doctor.OK
+    # 15 Dec (CS3 blank first pick): a WARN while never picked, OK once chosen
+    assert fresh.status == doctor.WARN and "Settings > Server" in fresh.fix
     assert lastserver.NEEDS_YOUR_OWN in fresh.detail + fresh.fix
     assert first_line({"server.join": "my private server"}).status == doctor.OK
     no_link = first_line({"server.join": "this share link", "server.link": ""})

@@ -50,9 +50,11 @@ from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLab
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..stream import privacy
-from ..stream.show import (Feed, Spotter, gathered, handed_in_24h, highlight_of, human,
-                           plain, toast)
-from ..telemetry.events import Considered, Frame, Log, Metric, Planter, TaskUpdate, Thought
+from ..stream.show import (Feed, Spotter, clip, gathered, handed_in_24h, highlight_of,
+                           human, plain, toast)
+from ..telemetry import milestones, readhealth
+from ..telemetry.events import (Considered, Frame, Log, Metric, Planter, Question,
+                                TaskUpdate, Thought)
 from ..world.settings import defaults
 from . import stream_privacy, theme
 from .panels.liveview import LiveView
@@ -106,6 +108,83 @@ QPushButton[big="true"] {{
     padding-left: 20px; padding-right: 22px;
 }}
 """
+
+
+# ---- U11 / TG7: pop-ups for milestones and for what needs the owner ---------------
+# Each is its own setting, OFF by default (U15b: anything new that shows
+# something ships off). ON SCREEN ONLY: these build a toast for this page's
+# toast layer and nothing else -- no Telegram, no desktop notification, no
+# screenshot (TG7's "with a screenshot" is not done here: it would leave the PC).
+MILESTONE_TOASTS = "gui.toast_milestones"
+NEEDS_YOU_TOASTS = "gui.toast_needs_you"
+TOAST_KEYS = (MILESTONE_TOASTS, NEEDS_YOU_TOASTS)
+# THE PROGRESSION PROOF'S OWN LINE (telemetry/milestones Recorder.record):
+# "progress proof: honey: 1,000,000,000 honey (HUD 1,234,567,890) (proven,
+# frame kept)", narrated as a Log the window receives as it happens.
+PROOF_LINE = re.compile(rf"^{re.escape(milestones.SAY)}: (?P<kind>[a-z_]+): "
+                        r"(?P<what>.+?) \((?:proven|likely), (?:frame kept|no frame)\)\s*$")
+# THE KINDS THAT POP UP. Left out: "baseline" (the account as found),
+# "goal_ready" and "bought" (purchases are never news here: the feed and the
+# "Bought it" pop-up already say them as plain facts with the price), and the
+# kinds this page already pops up from the same narrated line (quest hand-ins,
+# Blender crafts, Royal Jelly rolls) or that are a step, not a milestone
+# (an egg hatched): one moment, one pop-up. The same set as the stream's
+# (gui/stream_extras.MILESTONE_TITLES).
+_HONEY = re.compile(r"^([\d,]+) honey")
+_BEES = re.compile(r"^(\d+) -> (\d+) bees")
+_GATE = re.compile(r"^(.+?) \((\d+) bees\)")
+
+
+def milestone_toast(kind: str, what: str):
+    """The pop-up for one progression-proof row, or None for a kind that
+    does not pop up (or a `what` this cannot read)."""
+    what = str(what or "").strip()
+    if kind == "honey" and (m := _HONEY.match(what)):
+        return toast("milestone", "Honey milestone",
+                     f"{human(int(m.group(1).replace(',', '')))} honey reached")
+    if kind == "gifted" and what:
+        name = what[len("gifted "):] if what.startswith("gifted ") else what
+        # var/bees.json may hold the bee's name lowercase or as a key
+        # ("shocked bee", "shocked_bee"): the pop-up says "Shocked Bee".
+        name = " ".join(w[:1].upper() + w[1:] for w in name.replace("_", " ").split())
+        return toast("milestone", "New gifted bee", f"a gifted {name}")
+    if kind == "bees" and (m := _BEES.match(what)):
+        return toast("milestone", "The hive grew",
+                     f"{m.group(2)} bees now (it had {m.group(1)})")
+    if kind == "field_gate" and (m := _GATE.match(what)):
+        return toast("milestone", "New field unlocked",
+                     f"{place(m.group(1))}, open from {m.group(2)} bees")
+    if kind == "badge" and what.isdigit():
+        n = int(what)
+        return toast("milestone", "Badges collected",
+                     f"{n} complete badge{'' if n == 1 else 's'} claimed")
+    return None
+
+
+def milestone_of(event):
+    """The pop-up for a narrated progression-proof Log, else None."""
+    if not isinstance(event, Log):
+        return None
+    m = PROOF_LINE.match(str(event.message or "").strip())
+    return milestone_toast(m.group("kind"), m.group("what")) if m else None
+
+
+# WHAT NEEDS THE OWNER: a question in the Decision Inbox (a decided card is a
+# report, not a question, and does not pop up), and safe mode -- reads failing
+# at once, the game may have updated (telemetry/readhealth's line; Telegram's
+# needs-you ping says the same). Roblox's "Updated Agreements" box is told on
+# the desktop by run_farm (platform/notify) and never reaches this window.
+def needs_you_of(event):
+    """The pop-up for an event that needs the owner, else None."""
+    if isinstance(event, Question) and not event.decided and event.question:
+        return toast("needs_you", "A question for you",
+                     clip(event.question, 100) + " (answer it on the Advanced page)")
+    if isinstance(event, Log) and \
+            str(event.message or "").strip().startswith(readhealth.BREAK_LINE):
+        return toast("needs_you", "Hivemind needs you",
+                     "Its reads are failing, so the game may have updated; it went "
+                     "into safe mode until you look (the Advanced page)")
+    return None
 
 
 def place(name) -> str:
@@ -580,6 +659,7 @@ class SimplePage(QWidget):
         self._plan = None
         self._plan_at = 0.0
         self._plan_due = False
+        self._toasted: set = set()       # U11 pop-ups already shown, once each
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -757,7 +837,26 @@ class SimplePage(QWidget):
         except Exception:
             pass                          # Simple must never stop the window drawing
 
+    def _owner_toasts(self, event) -> None:
+        """U11: a milestone, or something that needs them, as a pop-up --
+        each only while its setting is on (both ship off), each moment once.
+        The event has passed the gate already, and _pop passes it again."""
+        item, key = None, None
+        if self._settings.get(MILESTONE_TOASTS):
+            item = milestone_of(event)
+            key = item and ("milestone", item.title, item.body)
+        if item is None and self._settings.get(NEEDS_YOU_TOASTS):
+            item = needs_you_of(event)
+            key = item and (("question", event.id, event.question)
+                            if isinstance(event, Question) else ("needs_you", event.message))
+        if item is None or key in self._toasted:
+            return
+        self._toasted.add(key)
+        self._pop(item)
+
     def _handle(self, event) -> None:
+        if isinstance(event, (Log, Question)):
+            self._owner_toasts(event)
         if isinstance(event, Metric):
             if event.name == "honey":
                 self._honey, self._honey_live = float(event.value), True

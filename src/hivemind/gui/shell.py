@@ -1219,6 +1219,8 @@ GENERAL = [
     ("General", [("gui.layout", "Window layout"),
                  ("gui.font_scale", "Text size"),
                  ("gui.colour_blind", "Colour-blind-safe colours"),
+                 ("gui.toast_milestones", "Pop-ups for milestones"),
+                 ("gui.toast_needs_you", "Pop-ups when it needs you"),
                  ("guard.enabled", "Pause while I play a game"),
                  ("gui.start_on_boot", "Start farming when the PC starts"),
                  ("safety.max_session_h", "Stop after (hours, 0 = never)"),

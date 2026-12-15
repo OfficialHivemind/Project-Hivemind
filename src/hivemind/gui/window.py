@@ -72,7 +72,7 @@ from .panels.think import LogPanel, ThinkPanel
 from .panels.timers import TimersPanel
 from .panels.vision import VisionPanel
 from .widgets import Card, ElidedLabel
-from .simple import SimplePage, crossfade
+from .simple import TOAST_KEYS, SimplePage, crossfade
 from .stream import StreamWindow
 from .stream_frame import StreamFrame
 
@@ -926,6 +926,8 @@ class MainWindow(QMainWindow):
             elif key == "gui.start_on_boot":
                 from . import autostart
                 self.status.set_note(autostart.apply(bool(value)))
+            elif key in TOAST_KEYS:          # U11: Simple's pop-ups, read as they change
+                self.simple.setting_changed(key, value)
             return
         self.simple.setting_changed(key, value)     # its privacy gate
         # A SECRET IS NOT SENT (DESIGN 8ed): the bot re-reads the file and

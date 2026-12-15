@@ -1434,7 +1434,7 @@ def hive_bearing(frame: np.ndarray) -> tuple[int, int]:
 HONEYCOMB_EDGES_MIN = 23.0
 
 
-def yellow_edges(frame: np.ndarray) -> float | None:
+def yellow_edges(frame: np.ndarray, min_area: int = 20_000) -> float | None:
     """Edge pixels per thousand of the honeycomb-coloured pixels in the world
     crop, or None when there are too few of them to say."""
     import cv2
@@ -1447,7 +1447,7 @@ def yellow_edges(frame: np.ndarray) -> float | None:
     mask[:WORLD_TOP, :] = 0
     mask[WORLD_BOTTOM:, :] = 0
     area = int(cv2.countNonZero(mask))
-    if area < 20_000:
+    if area < min_area:
         return None
     edges = cv2.Canny(cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2GRAY), 60, 150)
     near = cv2.dilate(mask, np.ones((9, 9), np.uint8))
@@ -1458,6 +1458,8 @@ FILLED_CELL_AREA = (150, 20_000)      # px, one honeycomb cell's outline or face
 FILLED_CELLS_MIN = 20
 FILLED_YELLOW_MIN = 15_000
 FILLED_EDGES_MIN = 350.0
+PARTIAL_YELLOW_MIN = 10_000
+PARTIAL_EDGES_MIN = 450.0
 
 
 def filled_hive_in_view(frame: np.ndarray) -> tuple[bool, int, int]:
@@ -1483,7 +1485,18 @@ def filled_hive_in_view(frame: np.ndarray) -> tuple[bool, int, int]:
     # 568 and 736; the field's own frames 321 at most (149 pattern and
     # walk-start frames), where a walk home ended away from the row 41 at most.
     edges = yellow_edges(frame)
-    return (edges is not None and edges >= FILLED_EDGES_MIN, cells, yellow)
+    if edges is not None and edges >= FILLED_EDGES_MIN:
+        return (True, cells, yellow)
+    # A FILLED HIVE ONLY PARTLY ON SCREEN (15 Dec, alt run 041: the walk home
+    # ended beside the ramp with the hive in the top-left corner, mostly purple
+    # and blue cells): 13,954-18,803 yellow px, under the 20,000 the edge count
+    # asks, so it answered nothing and three walks home gave up there with the
+    # bag. From 10,000 px its edges read 550-760; where a walk home ended away
+    # from the row they read 178 at most. Field frames can read higher, but the
+    # gate asks only at the end of a walk home, and a wrong yes there costs a
+    # bounded sideways search where a wrong no costs the bag.
+    small = yellow_edges(frame, min_area=PARTIAL_YELLOW_MIN)
+    return (small is not None and small >= PARTIAL_EDGES_MIN, cells, yellow)
 
 
 # ---------------------------------------------------------------------------

@@ -502,6 +502,19 @@ def load_templates(path: str | Path = "data/templates/digits") -> digits.Templat
 # we may not.
 RESET_DIALOG_TEMPLATE = "dont_respawn.png"
 RESET_DIALOG_THRESHOLD = 0.75
+# WHERE TO LOOK, on a 1920x1080 frame. The whole-frame match cost ~195 ms a
+# call (tools/reader_check, Windows, 15 Dec 2026), all of it matchTemplate.
+# "Don't Respawn" MEASURED at (965, 455) 213x60 on the four attempt-493
+# frames (27 Sep) and on tests/fixtures/screens/reset_dialog.png; this box is
+# that match with ~320 px either side and ~150 px above and below. Narrowing
+# can only turn a "there" into "not there", the safe answer (nothing is
+# pressed). Any other frame size is searched whole, as before.
+RESET_DIALOG_REGION = (640, 300, 800, 400)          # x, y, w, h
+RESET_DIALOG_FRAME = (1080, 1920)                   # rows, columns the box is for
+
+
+def _reset_region(frame: np.ndarray):
+    return RESET_DIALOG_REGION if frame.shape[:2] == RESET_DIALOG_FRAME else None
 
 
 def reset_dialog_present(frame: np.ndarray,
@@ -520,7 +533,8 @@ def reset_dialog_present(frame: np.ndarray,
         template = cv2.imread(str(path))
         if template is None:
             return False
-    return templates_mod.find(frame, template, threshold=threshold) is not None
+    return templates_mod.find(frame, template, threshold=threshold,
+                              region=_reset_region(frame)) is not None
 
 
 # THE RESPAWN BUTTON ITSELF, for a confirmation that did not take Return.
@@ -559,7 +573,8 @@ def respawn_button_point(frame: np.ndarray,
         template = cv2.imread(str(path))
         if template is None:
             return None
-    found = templates_mod.find(frame, template, threshold=threshold)
+    found = templates_mod.find(frame, template, threshold=threshold,
+                               region=_reset_region(frame))
     if found is None:
         return None
     x = found.x + RESPAWN_BUTTON_OFFSET[0]

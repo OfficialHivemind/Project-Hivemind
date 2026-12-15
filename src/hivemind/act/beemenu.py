@@ -258,6 +258,7 @@ def count_bees(pages, ask, note, result: BeeRead, ocr=None,
                 result.counts[key] = int(got[0])
         else:
             result.unsure[key] = [str(v) for v in got]
+            keep_unsure(key, crops.get(key), got)
     result.seen = sorted(reads)
     # THE HEADER: the page it was read on, asked once more.
     if result.total_reads:
@@ -279,6 +280,21 @@ def count_bees(pages, ask, note, result: BeeRead, ocr=None,
         for key, value in result.counts.items():
             result.unsure.setdefault(key, [str(value)])
         result.counts = {}
+
+
+def keep_unsure(key: str, row, got) -> bool:
+    """ROADMAP T1: a bee row whose count reads disagree -- the row's own crop
+    (the bee's picture, name and count in this hive's menu; no player's name,
+    no chat) -- to telemetry/unsure, kept only while learn.keep_unsure is on.
+    Never raises."""
+    try:
+        from ..telemetry import unsure
+        if not unsure.ENABLED or not hasattr(row, "shape"):
+            return False
+        return unsure.keep("bee_menu_count", row, f"{key}: " + " / ".join(str(v) for v in got),
+                           "two reads of the count disagree")
+    except Exception:
+        return False
 
 
 def write(path: Path, result: BeeRead, clock=time.time, taken_at=None) -> None:

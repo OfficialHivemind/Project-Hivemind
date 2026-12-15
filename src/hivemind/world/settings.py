@@ -318,6 +318,19 @@ def migrate(values: dict) -> list[str]:
     return ran
 
 
+def stored_keys(path: Path | str = CONFIG) -> frozenset:
+    """The keys the user's OWN settings file holds, not the defaults the
+    loader and the settings panel fill in. "Never chosen" is a key missing
+    here (ROADMAP 18c CS3: a new Linux player is asked which server Start
+    joins until `server.join` is in the file). A missing or unreadable file
+    holds nothing."""
+    try:
+        stored = yaml.safe_load(read_text(Path(path)))
+    except (OSError, yaml.YAMLError):
+        return frozenset()
+    return frozenset(stored) if isinstance(stored, dict) else frozenset()
+
+
 def migrate_secrets(config: Path | str = CONFIG) -> list[str]:
     """Move any secret still in settings.yaml into secrets.env and take it out
     of settings.yaml; the keys moved (never their values). A value already in
@@ -918,7 +931,8 @@ NOT_IN_PRESETS = frozenset({
     # the app contact GitHub, which the person says yes to (U15f, rule 5).
     "safety.panic_key", "platform.compositor", "perf.vlm_model", "guard.games",
     "gui.start_on_boot", "gui.check_updates", "gui.mode", "gui.layout",
-    "gui.font_scale", "gui.colour_blind",
+    "gui.font_scale", "gui.colour_blind", "gui.toast_milestones",
+    "gui.toast_needs_you",
 })
 
 
@@ -1624,6 +1638,14 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "When the reward feed names a mob's drop ('+1 Treat (from Ladybug)'), "
          "saves small pictures round your character from the seconds before, "
          "so the bot can learn what each drop looks like. Uses up to 300 MB, "
+         "oldest deleted first. It changes nothing in play."),
+        # ROADMAP T1 (owner T15, active learning): telemetry/unsure. Off by
+        # default: it keeps pictures.
+        ("learn.keep_unsure", "Keep pictures of unsure reads", "bool", False,
+         "Keeps small pictures of what the bot couldn't read (an inventory "
+         "row, a honey or pollen counter, a bee count), on this PC only, so "
+         "they can be labelled later and the readers taught. Never the whole "
+         "screen, never the chat or other players' names. Up to 50 MB, "
          "oldest deleted first. It changes nothing in play."),
         # THE OLD HELP, KEPT AS ITS EVIDENCE (plain-words pass 2026-10-26,
         # ux report #12):
@@ -2640,6 +2662,19 @@ SECTIONS: list[tuple[str, list[tuple]]] = [
          "Shows good things in blue and problems in orange instead of green "
          "and red, so red-green colour blindness does not hide them. "
          "Applies the next time the window opens."),
+        # U11 / TG7 POP-UPS IN THE WINDOW (gui/simple): on screen only,
+        # nothing is sent anywhere. OFF by default, as everything new that
+        # shows something (U15b).
+        ("gui.toast_milestones", "Pop-ups for milestones", "bool", False,
+         "Shows a pop-up over the game picture in Simple mode when the account "
+         "reaches a milestone: a new gifted bee, a bigger hive, a new field "
+         "unlocked, a power of ten of honey (1B honey), badges collected. Only "
+         "on this screen: nothing is sent anywhere."),
+        ("gui.toast_needs_you", "Pop-ups when it needs you", "bool", False,
+         "Shows a pop-up over the game picture in Simple mode when the bot "
+         "asks you a question (answer it on the Advanced page), or when its "
+         "reads start failing because the game may have updated and it goes "
+         "into safe mode. Only on this screen: nothing is sent anywhere."),
         # START ON BOOT (ROADMAP U13, a viewer's ask, 2026-10-15):
         # writes/removes ~/.config/autostart/hivemind.desktop (gui/autostart);
         # read again when the window opens at login, so OFF always wins.
@@ -2890,6 +2925,7 @@ FEATURE_EXCLUDED = {
     "planner.errand_profit": "the ORDER errands run in; both values are a full order",
     "learn.token_school": "keeps training frames; changes no play",
     "learn.loot_capture": "keeps training frames; changes no play",
+    "learn.keep_unsure": "keeps pictures of unsure reads; changes no play",
     "server.hop": "which server it plays in, on Settings > Server",
     "server.hop_return": "which server it plays in, on Settings > Server",
     "account.join_last_server": "which server it joins, not what it does there",
@@ -2938,6 +2974,8 @@ SEARCH_WORDS = {
     "storage.retention_gb": "bundle debug disk space delete pictures",
     "storage.backup_dir": "backup save copy restore brain",
     "gui.check_updates": "update privacy internet",
+    "gui.toast_milestones": "notification notify toast popup alert gifted honey",
+    "gui.toast_needs_you": "notification notify toast popup alert question",
     "stream.hide_private_text": "privacy private",
     "stream.hide_username": "privacy name",
     "stream.blur_roblox_chat": "privacy",

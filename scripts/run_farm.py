@@ -46,6 +46,7 @@ from hivemind.act import seek as seek_mod           # noqa: E402
 from hivemind.act import hiverow                    # noqa: E402
 from hivemind.act import beacon                     # noqa: E402
 from hivemind.brain import stash as stash_mod           # noqa: E402
+from hivemind.brain import converteruse                  # noqa: E402
 from hivemind.brain import itemreport                    # noqa: E402
 from hivemind.brain import nightplan                     # noqa: E402
 from hivemind.vision import hotbar_items                # noqa: E402
@@ -170,6 +171,7 @@ from hivemind.platform.current import memory                    # noqa: E402
 from hivemind.platform import lastserver                # noqa: E402
 from hivemind.cli import textgate                        # noqa: E402
 from hivemind.telemetry.badreads import BadReadKeeper   # noqa: E402
+from hivemind.telemetry import unsure as unsure_reads   # noqa: E402
 from hivemind.platform import soberhealth, startfails   # noqa: E402
 from hivemind.act.routes import (GLIDE_COASTS, RouteRunner,   # noqa: E402
                                  home_buff_wait_s, seen_nudge, walkspeed_from)
@@ -217,6 +219,7 @@ from hivemind.act.quests import close_side_panel        # noqa: E402
 from hivemind.act.quests import close_chat              # noqa: E402
 from hivemind.vision import ground as ground_mod          # noqa: E402
 from hivemind.act import inventory as inventory_mod     # noqa: E402
+from hivemind.act import inventory_look               # noqa: E402
 from hivemind.act import feed as feeder                 # noqa: E402
 from hivemind.vision import hivecell                     # noqa: E402
 from hivemind.vision import questmenu                  # noqa: E402
@@ -519,6 +522,12 @@ MICRO_HONEY_LOOKS = 6
 # MEASURED 2026-10-01 (run-563 cycle 4), E to the empty bag in 14-15 s.
 MICRO_CONVERT_AT_HIVE_S = 15.0
 MICRO_FILE = ROOT / "var" / "micro_converter.json"
+# B13 (ROADMAP): WHERE A MICRO-CONVERTER SAVES THE MOST TIME, judged at every
+# full bag by brain/converteruse (the walk home and back it saves, at this
+# field's measured honey a second, with RESCUE_RESERVE kept for rescues).
+# LOOK-ONLY: False only prints "converter would: ..." once a trip (b13_look);
+# it presses nothing and changes no decision -- `micro_convert` still decides.
+B13_LIVE = False
 # A STRANDED BAG UNDER THIS GOES WITH A RESPAWN, not a Micro-Converter: MEASURED
 # 2026-10-07 (run-732), two rescues spent on about 300,000 pollen each
 # after errands -- ~0.3M honey each, less than a converter does on a full
@@ -5806,6 +5815,15 @@ def main() -> int:
         # counter reads" with nothing to look at).
         hud.keeper = BadReadKeeper(ROOT / "var" / "badreads",
                                    say=lambda m: print(f"    {m}", flush=True))
+        # UNSURE READS, KEPT FOR LABELLING (ROADMAP T1, telemetry/unsure):
+        # while learn.keep_unsure is on, the inventory rows, HUD counters and
+        # bee rows a reader is unsure of keep their small crop under
+        # var/unsure/ (tools/label_unsure.py). Off by default; set per attempt.
+        try:
+            unsure_reads.configure(bool(settings.bool(unsure_reads.SETTING)),
+                                   ROOT / "var" / unsure_reads.DIR)
+        except Exception:
+            unsure_reads.configure(False)
         # THE CAPTURE'S REAL FRAME RATE, said once (ROADMAP 18c CS4,
         # telemetry/framerate). 3 s, look-only: it changes no walk.
         try:
@@ -6318,6 +6336,28 @@ def main() -> int:
                               start_pose["slot"], start_pose["poses"],
                               slot_source="claimed")
                 journey.slot_trusted = False
+                # A NEW PAD'S WALKS HOME ARE NOT THE OLD PAD'S. MEASURED
+                # 2026-12-15 on the alt (public server): run 031 ended on three
+                # missed walks home from Sunflower; run 032 claimed a different
+                # pad and still skipped every walk home ("the recorded route has
+                # failed 3 times and homing by sight 3 times in a row"), 9 trips,
+                # 0 converts, every bag thrown away by a respawn. With one field
+                # (the safe first-run preset) that is a run that earns nothing
+                # until the hourly probe. A fresh claim starts the strikes again.
+                try:
+                    cleared = []
+                    for name, note in notes.notes.items():
+                        if int(note.home_failures or 0) or int(note.sight_failures or 0):
+                            note.home_failures = 0
+                            note.sight_failures = 0
+                            cleared.append(name)
+                    if cleared:
+                        narrate(Log(message=(
+                            f"a new hive pad was claimed, so the walk-home strikes of "
+                            f"{', '.join(c.replace('_', ' ') for c in cleared)} start again "
+                            f"(they were earned from another pad)"), source="homing"))
+                except Exception:
+                    pass
             else:
                 bearings.turned(int(getattr(result, "taps", 0) or 0))
             model.unload()        # 6 GB back before the long part
@@ -7413,9 +7453,55 @@ def main() -> int:
                         level=(Level.INFO if emptied else Level.WARN), source="homing"))
             return emptied
 
+        def b13_look(reading) -> None:
+            """B13, LOOK-ONLY (B13_LIVE False): one line a trip saying whether a
+            Micro-Converter would be spent on this full bag (brain/converteruse).
+            Reads only; never presses, uses or decides anything."""
+            trip_key = last_plan.get("trip_began")
+            if micro_box.get("b13_trip") == trip_key:
+                return
+            micro_box["b13_trip"] = trip_key
+            # THE ROUND TRIP IT SAVES: the walks home planned for this trip and
+            # the route out it came by, each by its skill's measured median,
+            # plus the convert at the hive. A leg not measured is unknown, not 0.
+            legs = list(last_plan.get("home_routes") or [])
+            round_trip = None
+            if legs and trip_runs:
+                legs.append(str(trip_runs[-1].get("route")))
+                round_trip = MICRO_CONVERT_AT_HIVE_S
+                for leg in legs:
+                    took = getattr(skill_book.get(str(leg)), "median_seconds", None)
+                    if not took:
+                        round_trip = None
+                        break
+                    round_trip += float(took)
+            try:
+                uses = json.loads(MICRO_FILE.read_text()).get("uses") or []
+            except (OSError, ValueError, AttributeError):
+                uses = []
+            # THIS FIELD'S HONEY A SECOND: this bag's own pollen rate at the
+            # hive's measured pay, as `micro_convert` prices it.
+            rate = None
+            began = float(last_plan.get("trip_began") or 0.0)
+            bag_began = max(began, float(micro_box.get("converted_at") or 0.0))
+            bag_secs = (notes.clock() - bag_began) if bag_began else 0.0
+            at_hive = hive_ratio()
+            bag = rescue_bag(reading)
+            if bag > 0 and bag_secs >= 30.0 and at_hive is not None:
+                rate = bag / bag_secs * at_hive
+            held = the_stash().holding("micro_converter").have
+            verdict = converteruse.judge(round_trip, converteruse.micro_seconds(uses),
+                                         rate, held)
+            narrate(Log(message=converteruse.line(verdict), source="items"))
+
         def micro_convert(reading) -> bool:
             """FarmLoop's `convert_in_field`: True when a Micro-Converter emptied
             the bag where the character stands."""
+            if not B13_LIVE:
+                try:
+                    b13_look(reading)
+                except Exception as exc:
+                    print(f"  converter would: could not judge ({exc})", flush=True)
             try:
                 if not bool(settings.bool("gather.micro_convert")):
                     return False
@@ -7534,6 +7620,9 @@ def main() -> int:
                 pass
             death.suspend()
             resumed = False
+            # B13: how long a use stands the character still, press to settled
+            # honey, recorded as `took_s` (brain/converteruse.micro_seconds).
+            b13_pressed_at = time.monotonic()
             try:
                 pressed = hotbar_press(inp, cap.capture, int(slot),
                                        keep=ROOT / "var" / "hotbar",
@@ -7593,7 +7682,8 @@ def main() -> int:
                             "honey_before": honey0, "honey_after": honey1,
                             "ratio": (round(ratio, 4) if ratio else None),
                             "hive_ratio": (round(at_hive, 4) if at_hive else None),
-                            "slot": int(slot)})
+                            "slot": int(slot),
+                            "took_s": round(time.monotonic() - b13_pressed_at, 1)})
                 narrate(Log(message=(
                     "micro-converter: used — the bag emptied"
                     + (f"; {honey1 - honey0:,} honey for {converted:,} pollen, "
@@ -7888,6 +7978,7 @@ def main() -> int:
                     # filled_hive_in_view): on a public server the wall is
                     # all bees' cells and reads a tenth of an empty one.
                     filled, cells, _filled_px = hive_mod.filled_hive_in_view(here)
+                    row_seen_by = (cells, _filled_px, hive_mod.yellow_edges(here))
                     if filled and yellow < ROW_AHEAD_YELLOW:
                         print(f"    row: the wall reads {yellow:,} px but {cells} filled "
                               f"hive cells are in view — other players' hives; "
@@ -7895,6 +7986,7 @@ def main() -> int:
                         yellow = ROW_AHEAD_YELLOW
                 except Exception:
                     yellow, showing = 0, True
+                    row_seen_by = None
                 # AND NOT AT ALL WHEN THE ROW IS NOT IN VIEW. MEASURED over
                 # attempts 320-353: the row search found the pad once in about
                 # fourteen tries, and that once began at the spawn point after
@@ -7907,8 +7999,21 @@ def main() -> int:
                 row_unseen["px"] = (yellow if not showing and yellow < ROW_AHEAD_YELLOW
                                     else None)
                 if not showing and yellow < ROW_AHEAD_YELLOW:
+                    # THE LIVE FRAME'S OWN NUMBERS (15 Dec: five misses whose
+                    # saved last frames all passed filled_hive_in_view), and
+                    # the frame itself, so the gate can be replayed offline.
+                    seen = (f"; {row_seen_by[0]} cells, {row_seen_by[1]:,} yellow px in "
+                            f"the top half, edges {row_seen_by[2] and round(row_seen_by[2])}"
+                            if row_seen_by else "")
+                    try:
+                        gate_dir = ROOT / "var" / "row_gate"
+                        gate_dir.mkdir(parents=True, exist_ok=True)
+                        cv2.imwrite(str(gate_dir / f"{time.strftime('%H%M%S')}-not-in-view.png"),
+                                    here[:, :, :3])
+                    except Exception:
+                        pass
                     print(f"    row: the hive row is not in view ({yellow:,} px of "
-                          f"wall) — not walking along it; the search by sight "
+                          f"wall{seen}) — not walking along it; the search by sight "
                           f"looks round from here instead", flush=True)
                     return hiverow.RowResult(
                         reason=f"the hive row is not in view ({yellow:,} px of wall)")
@@ -9239,6 +9344,12 @@ def main() -> int:
                               inp, cap.capture, read_panel, bearings.table,
                               place, stopped=stop.is_set,
                               on_note=lambda t: print(f"    {t}", flush=True)))
+        try:
+            if str(settings.get("server.join") or "") == lastserver.PUBLIC:
+                journey.slot_readings_untrusted = ("on a public server other players on "
+                                                   "the row stop the walk to the ramp early")
+        except Exception:
+            pass
         incidents = IncidentRecorder(ROOT / "var" / "incidents")
         threat_box["incidents"] = incidents
         # S3 SAFE MODE (telemetry/readhealth, the watcher by the game guard's):
@@ -22466,8 +22577,21 @@ def main() -> int:
                                                          INVENTORY_SKIP_SECONDS)
             if why:
                 return skip(why, "tried" if why.startswith("tried") else None)
+            inventory_read["no_model"] = False
             if not model.available():
-                return skip(f"the vision model is not available ({model.reason})")
+                # WN10: WITHOUT THE MODEL, a LOOK-ONLY read (act/inventory_look):
+                # names by tesseract, counts by digit templates, said and kept,
+                # fed to nothing. Once a process; skipped as before when this
+                # PC cannot do it either.
+                why_not = ""
+                try:
+                    why_not = inventory_look.ready()
+                except Exception as exc:
+                    why_not = f"the model-free read could not start ({exc})"
+                if why_not or inventory_read.get("looked"):
+                    return skip(f"the vision model is not available ({model.reason})"
+                                + (f"; and without it, {why_not}" if why_not else ""))
+                inventory_read["no_model"] = True
             if not bag_is_empty_enough(hud.pollen()).ok:
                 return skip("the bag is not empty")
             return True
@@ -22496,7 +22620,47 @@ def main() -> int:
                     f"pages are kept in var/inventory/ to measure it from"),
                     level=Level.WARN, source="goals"))
 
+        def look_at_the_inventory() -> None:
+            """ROADMAP WN10, LOOK-ONLY (inventory_look.NO_MODEL_INVENTORY_LIVE
+            is False): the inventory read without the vision model. What it
+            reads is SAID and its pages kept (var/inventory_look/); it writes
+            no var/inventory.json and no try, and feeds no gate, purchase or
+            decision. A stuck-open menu still stops the run, as the model's
+            read does (act/quests rule 4). It never raises into the run."""
+            inventory_read["tried"] = True
+            inventory_read["looked"] = True
+            try:
+                data = goals_plan.load()
+                labels = {str(k): str((v or {}).get("label") or k) for k, v in
+                          {**(data.get("materials") or {}),
+                           **(data.get("currencies") or {})}.items()}
+                narrate(Log(message=("reading the inventory without the vision "
+                                     "model (look-only) — on the pad with the bag "
+                                     "empty"), source="goals"))
+                seen = inventory_look.read_menu(
+                    inp, cap.capture, known=inventory_look.known_names(labels),
+                    on_note=lambda t: print(f"    {t}", flush=True))
+                narrate(Log(message=seen.describe(), source="goals"))
+                menu = seen.menu
+                if getattr(menu, "menu_open", False) and inp.stale:
+                    narrate(Log(message=("the inventory may still be open — you had "
+                                         "the controls during the read, so it is "
+                                         "left to you"),
+                                level=Level.WARN, source="goals"))
+                elif getattr(menu, "menu_open", False):
+                    narrate(Log(message=("the inventory would not close — stopping "
+                                         "so the rejoin can clear it, rather than "
+                                         "farming behind it"),
+                                level=Level.WARN, source="goals"))
+                    stop.set()
+            except Exception as exc:       # a look must never end a run
+                print(f"  inventory (no model, look-only): could not read it ({exc})",
+                      flush=True)
+
         def read_the_inventory() -> None:
+            if inventory_read.get("no_model"):
+                look_at_the_inventory()
+                return
             inventory_read["tried"] = True
             inventory_read["dirty_tried"] = inventory_mod.dirty(INVENTORY_FILE)
             data = goals_plan.load()

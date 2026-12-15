@@ -40,7 +40,7 @@ import cv2
 import pytest
 
 import hivemind
-from hivemind.act import inventory, routes, shoplook
+from hivemind.act import inventory, inventory_look, routes, shoplook
 from hivemind.act.hive import _state_of
 from hivemind.brain.farm import HudReader
 from hivemind.datapaths import data
@@ -116,10 +116,14 @@ READERS = {
     # tesseract (skipped without it): what the bot does with the words
     "pad": lambda f: _state_of(shoplook.prompt_text(f)).name,
     "notice_kind": lambda f: notices.kind_of(notices.read_newest(f)),
+    # act/inventory_look (ROADMAP WN10): each row's known name and count
+    # glyphs, read without the model, on a page of the inventory's crop
+    "inventory_look": lambda f: tuple((r.name, r.text) for r in inventory_look.read_page(
+        f, inventory_look.known_names(), inventory_look.load_templates())),
     # vision/screen.offsets: (top left, top, bottom), each (dx, dy) or None
     "anchors": lambda f: tuple(screen.offsets(f).values()),
 }
-OCR = {"pad", "notice_kind"}
+OCR = {"pad", "notice_kind", "inventory_look"}
 
 LOADOUT = ("sprinkler", "gumdrops", "whirligig", "field_dice", "micro_converter",
            "jelly_beans", "coconut")      # hotbar shown in the fixture screenshots
@@ -328,6 +332,15 @@ GOLDEN = {
         "gushers": 0, **NOTHING},
     "golden/tokens_treat_honey_red-1007.jpg": {"anchors": HUD_HERE,
         "screen": "IN_GAME", "hotbar": LOADOUT, "gushers": 0, **NOTHING},
+    # --- the inventory list's crop, checked by eye (labels.json `_note`) ----
+    "inventory/linux-20261214/page-00.png": {"inventory_look": (
+        ("Ticket", "x83"), ("Sprinkler Builder", ""), ("Gumdrops", "x1063"),
+        ("Stinger", "x134"), ("Micro-Converter", "15/15"), ("Honeysuckle", "x136"),
+        ("Jelly Beans", "55/100"), ("Red Extract", "x104"), ("Blue Extract", ""))},
+    "inventory/linux-20261214/page-03.png": {"inventory_look": (
+        ("Atomic Treat", "x1"), ("Sunflower Seed", "x6964"), ("Strawberry", "x10871"),
+        ("Pineapple", "x9958"), ("Blueberry", "x8786"), ("Bitterberry", "x1209"),
+        ("Neonberry", "x137"), ("Moon Charm", "x10"))},
 }
 
 # (frame, reader, the RIGHT answer, why it is wrong today)

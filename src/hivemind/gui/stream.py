@@ -139,6 +139,7 @@ CATEGORY = {
     "answer": ("CHAT ASKED", CHAT),
     "ask": ("CHAT ASKED", CHAT),            # stream/ask's answers, which are also said
     "milestone": ("MILESTONE", theme.ACCENT),
+    "needs_you": ("NEEDS YOU", theme.WARN),  # U11: Simple's pop-up, gui/simple
     "record": ("BIG CONVERT", theme.ACCENT),
     "subs": ("NEW SUBSCRIBER", SUB_RED),    # YouTube's count went up (stream/subs)
     # what a viewer watches for (stream/show SHOP_WORDS and the rest)

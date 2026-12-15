@@ -511,9 +511,10 @@ def calibration() -> list[Check]:
 
 
 def state() -> list[Check]:
-    from ..world.settings import CONFIG, Settings
+    from ..world.settings import CONFIG, Settings, stored_keys
 
-    from ..platform.lastserver import BY_LINK, MY_SERVER, NEEDS_YOUR_OWN, share_link
+    from ..platform.lastserver import (BY_LINK, MY_SERVER, NEEDS_YOUR_OWN, PUBLIC, follow_user,
+                                       share_link)
 
     # WHICH SERVER START JOINS is `server.join` (platform/lastserver.target),
     # not the old server.yaml: a fresh install joins "my private server" with
@@ -527,8 +528,17 @@ def state() -> list[Check]:
                         "paste the link in Settings > Server > Share link to join, or pick "
                         f"'{MY_SERVER}'. Until then it joins your own private server")]
     elif join == MY_SERVER and not WINDOWS:
-        # ROADMAP 18c CS3, look-only: no check of the account, one plain line.
-        checks = [Check("state", "which server it joins", OK, f"{join} — {NEEDS_YOUR_OWN}")]
+        # ROADMAP 18c CS3: no check of the account. A WARN while the player
+        # never picked it (the default, no server.join in their own file) and
+        # has no other way in (a share link or a friend to follow); OK once
+        # chosen. There is no record of a private join to go by.
+        chosen = "server.join" in stored_keys(getattr(settings, "path", CONFIG))
+        other_way = (share_link(settings.get("account.share_link", "")) is not None
+                     or follow_user(settings.get("account.follow_user", "")) is not None)
+        checks = [Check("state", "which server it joins",
+                        OK if chosen or other_way else WARN, f"{join} — {NEEDS_YOUR_OWN}",
+                        "" if chosen or other_way else
+                        f"pick '{MY_SERVER}' or '{PUBLIC}' in Settings > Server")]
     else:
         checks = [Check("state", "which server it joins", OK, join)]
 

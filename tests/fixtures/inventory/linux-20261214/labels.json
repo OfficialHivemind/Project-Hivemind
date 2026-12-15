@@ -1,0 +1,279 @@
+{
+ "_note": "Linux client, owner's main account, 14 Dec 2026 17:51 (var/inventory/20261214-175118). Labels are the vision model's transcription of each page; page-00 and page-03 were checked by eye against the picture (Ticket x83, Gumdrops x1063, Stinger x134, Micro-Converter 15/15, Honeysuckle x136, Jelly Beans 55/100, Red Extract x104; page-03: Treat x34015, Atomic Treat x1, Sunflower Seed x6964, Strawberry x10871, Pineapple x9958, Blueberry x8786, Bitterberry x1209, Neonberry x137, Moon Charm x10). A row cut by the page edge may have no count. Check the rest by eye before trusting a count.",
+ "pages": {
+  "page-00.png": [
+   {
+    "name": "Sticker Book",
+    "count": "1"
+   },
+   {
+    "name": "Beequip Case",
+    "count": "1"
+   },
+   {
+    "name": "Ticket",
+    "count": "83"
+   },
+   {
+    "name": "Sprinkler Builder",
+    "count": "1"
+   },
+   {
+    "name": "Gumdrops",
+    "count": "1063"
+   },
+   {
+    "name": "Stinger",
+    "count": "134"
+   },
+   {
+    "name": "Micro-Converter",
+    "count": "15/15"
+   },
+   {
+    "name": "Honeysuckle",
+    "count": "136"
+   },
+   {
+    "name": "Jelly Beans",
+    "count": "55/100"
+   },
+   {
+    "name": "Red Extract",
+    "count": "104"
+   },
+   {
+    "name": "Blue Extract",
+    "count": "1"
+   }
+  ],
+  "page-01.png": [
+   {
+    "name": "Jelly Beans",
+    "count": "55"
+   },
+   {
+    "name": "Red Extract",
+    "count": "104"
+   },
+   {
+    "name": "Blue Extract",
+    "count": "146"
+   },
+   {
+    "name": "Glitter",
+    "count": "17"
+   },
+   {
+    "name": "Glue",
+    "count": "23"
+   },
+   {
+    "name": "Oil",
+    "count": "67"
+   },
+   {
+    "name": "Enzymes",
+    "count": "23"
+   },
+   {
+    "name": "Purple Potion",
+    "count": "2"
+   },
+   {
+    "name": "Magic Bean",
+    "count": "4"
+   }
+  ],
+  "page-02.png": [
+   {
+    "name": "Enzymes",
+    "count": "23"
+   },
+   {
+    "name": "Purple Potion",
+    "count": "2"
+   },
+   {
+    "name": "Magic Bean",
+    "count": "4"
+   },
+   {
+    "name": "Cloud Vial",
+    "count": "4/10"
+   },
+   {
+    "name": "Robo Pass",
+    "count": "7/10"
+   },
+   {
+    "name": "Treat",
+    "count": "34015"
+   },
+   {
+    "name": "Atomic Treat",
+    "count": "1"
+   },
+   {
+    "name": "Sunflower Seed",
+    "count": "6964"
+   },
+   {
+    "name": "Strawberry",
+    "count": null
+   }
+  ],
+  "page-03.png": [
+   {
+    "name": "Treat",
+    "count": "34015"
+   },
+   {
+    "name": "Atomic Treat",
+    "count": "1"
+   },
+   {
+    "name": "Sunflower Seed",
+    "count": "6964"
+   },
+   {
+    "name": "Strawberry",
+    "count": "10871"
+   },
+   {
+    "name": "Pineapple",
+    "count": "9958"
+   },
+   {
+    "name": "Blueberry",
+    "count": "8786"
+   },
+   {
+    "name": "Bitterberry",
+    "count": "1209"
+   },
+   {
+    "name": "Neonberry",
+    "count": "137"
+   },
+   {
+    "name": "Moon Charm",
+    "count": "10"
+   }
+  ],
+  "page-04.png": [
+   {
+    "name": "Bitterberry",
+    "count": "1209"
+   },
+   {
+    "name": "Neonberry",
+    "count": "137"
+   },
+   {
+    "name": "Moon Charm",
+    "count": "10"
+   },
+   {
+    "name": "White Drive",
+    "count": "1/5"
+   },
+   {
+    "name": "White Balloon",
+    "count": "1/25"
+   },
+   {
+    "name": "Soft Wax",
+    "count": "91"
+   },
+   {
+    "name": "Hard Wax",
+    "count": "9"
+   },
+   {
+    "name": "Swirled Wax",
+    "count": "1"
+   },
+   {
+    "name": "Paper Planter",
+    "count": null
+   }
+  ],
+  "page-05.png": [
+   {
+    "name": "Name",
+    "count": "91"
+   },
+   {
+    "name": "Name",
+    "count": "9"
+   },
+   {
+    "name": "Name",
+    "count": "1"
+   },
+   {
+    "name": "Name",
+    "count": "43/100"
+   },
+   {
+    "name": "Name",
+    "count": "3"
+   },
+   {
+    "name": "Name",
+    "count": "10"
+   },
+   {
+    "name": "Name",
+    "count": "1"
+   },
+   {
+    "name": "Name",
+    "count": "1"
+   },
+   {
+    "name": "Name",
+    "count": "1"
+   }
+  ],
+  "page-06.png": [
+   {
+    "name": "Paper Planter",
+    "count": "143"
+   },
+   {
+    "name": "Diamond Egg",
+    "count": "3"
+   },
+   {
+    "name": "Royal Jelly",
+    "count": "10"
+   },
+   {
+    "name": "Bear Bee Jelly",
+    "count": "0"
+   },
+   {
+    "name": "Cobalt Bee Jelly",
+    "count": "0"
+   },
+   {
+    "name": "Crimson Bee Jelly",
+    "count": "0"
+   },
+   {
+    "name": "Festive Bee Jelly",
+    "count": "0"
+   },
+   {
+    "name": "Puppy Bee Jelly",
+    "count": "0"
+   },
+   {
+    "name": "Tabby Bee Jelly",
+    "count": "0"
+   }
+  ]
+ }
+}
