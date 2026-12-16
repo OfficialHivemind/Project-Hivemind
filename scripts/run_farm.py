@@ -2076,6 +2076,66 @@ HOP_NIGHT_STANDS_S = 120.0
 NIGHT_LOOK_JOIN_S = 60.0
 WALKSPEED_AGAIN_S = 7 * 86400.0
 WALKSPEED_KEEP_S = 30 * 86400.0
+# CP4 (ROADMAP): MEASURE AGAIN AT EACH NEW HIVE CLAIM AND AFTER A BOUGHT SPEED
+# ITEM, not only weekly (brain/walkspeedrule). LOOK-ONLY: False only prints
+# "walkspeed: would re-measure: <reason> (CP4 look-only)" where the 7-day rule
+# says no (cp4_walkspeed_look); True would measure then.
+CP4_LIVE = False
+
+
+def cp4_walkspeed_look(saved, now: float, *, claimed_since: bool,
+                       purchases, gear, say=print) -> bool:
+    """CP4 where the 7-day rule would not measure: True only when CP4_LIVE
+    and brain/walkspeedrule says due; look-only it says the "would" line and
+    gives False. `saved` is var/walkspeed.json's good body (None for none);
+    `purchases` and `gear` are loaders for var/purchases.json's rows and
+    gear_prices.yaml's `gear:` map. Never raises into the run."""
+    try:
+        from hivemind.brain import walkspeedrule
+        try:
+            rows = purchases()
+        except Exception:
+            rows = []
+        try:
+            labels = walkspeedrule.speed_item_labels(gear())
+        except Exception:
+            labels = set()
+        since = walkspeedrule._at(saved)
+        go, line = walkspeedrule.cp4_look(
+            saved, now, claimed_since=claimed_since,
+            speed_item_since=walkspeedrule.speed_item_bought_since(rows, since, labels),
+            live=CP4_LIVE, again_s=WALKSPEED_AGAIN_S)
+        if line:
+            say(f"    {line}")
+        return bool(go and CP4_LIVE)
+    except Exception as exc:
+        try:
+            say(f"    walkspeed: the CP4 look raised ({exc})")
+        except Exception:
+            pass
+        return False
+
+
+def cp4_purchases() -> list:
+    """var/purchases.json's rows for CP4, [] when unreadable."""
+    try:
+        rows = json.loads(PURCHASES_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+    return rows if isinstance(rows, list) else []
+
+
+def cp4_gear() -> dict:
+    """gear_prices.yaml's `gear:` map for CP4, {} when unreadable."""
+    import yaml
+    from hivemind.datapaths import data as data_path
+    try:
+        body = yaml.safe_load(data_path("knowledge", "gear_prices.yaml").read_text(
+            encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+    gear = body.get("gear") if isinstance(body, dict) else None
+    return gear if isinstance(gear, dict) else {}
 BEES_TRIED_FILE = ROOT / "var" / "beemenu_tried.json"
 BEES_SKIP_SECONDS = 3 * 3600.0
 # A TRY THAT DID NOT READ IT comes back sooner: the inventory's hour. The first
@@ -6206,8 +6266,15 @@ def main() -> int:
                     last = 0.0            # a refused reading is no reading: measure again
             except (OSError, ValueError, TypeError, AttributeError):
                 last = 0.0
-            if time.time() - last < WALKSPEED_AGAIN_S or stop.is_set():
+            if stop.is_set():
                 return
+            if time.time() - last < WALKSPEED_AGAIN_S:
+                # CP4, LOOK-ONLY (CP4_LIVE False): this runs only on the first
+                # free pad before a claim, so a new hive claim is under way;
+                # a speed item bought since is read from var/purchases.json.
+                if not cp4_walkspeed_look(saved, time.time(), claimed_since=True,
+                                          purchases=cp4_purchases, gear=cp4_gear):
+                    return
             try:
                 if movespeed_factor() > 1.02:
                     print("    walking speed: not measured now — a speed buff is showing",

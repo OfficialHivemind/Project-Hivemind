@@ -224,31 +224,61 @@ def sober_welcome_waiting(frame, run=subprocess.run) -> bool:
     return _box_says(frame, SOBER_WELCOME_BOX, SOBER_WELCOME_WORDS, run)
 
 
+# A FOLLOW JOIN WITH THE FRIEND GONE (ROADMAP CA6). Following a friend
+# (`account.follow_user`, platform/lastserver.FollowUser) when they are not in a
+# game ends on Roblox's own error box, "Followed user has left the experience",
+# and the bot sat on it for the link's whole wait. NOT SEEN LIVE: no frame of
+# it was ever kept, so the box is Roblox's error dialog's centre (the Error 524
+# and "Disconnected" boxes, tests/fixtures screens/modal_join_error.png and
+# golden/disconnect_*) with margin, and the words are loose -- either phrase
+# counts, after the usual OCR digit slips (FOLLOW_LEFT_SLIPS) -- so one misread
+# word does not miss it. Nothing on the box is pressed.
+FOLLOW_LEFT_BOX = (560, 300, 1360, 780)
+FOLLOW_LEFT_WORDS = ("followed user", "has left the")
+FOLLOW_LEFT_SLIPS = str.maketrans({"1": "l", "|": "l", "!": "l", "0": "o"})
+FOLLOW_LEFT = ("Roblox says \"Followed user has left the experience\": the friend you "
+               "follow is not in Bee Swarm right now, so Hivemind can't follow them")
+FOLLOW_LEFT_RECHECK_S = 6.0
+
+
+def follow_left_waiting(frame, run=subprocess.run) -> bool:
+    """Is Roblox's "Followed user has left the experience" box on this frame?
+    Either phrase is enough (FOLLOW_LEFT_WORDS)."""
+    low = _box_text(frame, FOLLOW_LEFT_BOX, run).translate(FOLLOW_LEFT_SLIPS)
+    return any(word in low for word in FOLLOW_LEFT_WORDS)
+
+
 def _box_says(frame, box, words, run) -> bool:
     """Does tesseract read every one of `words` in `box` (1920x1080 space)?"""
+    low = _box_text(frame, box, run)
+    return bool(low) and all(word in low for word in words)
+
+
+def _box_text(frame, box, run) -> str:
+    """What tesseract reads in `box` (1920x1080 space), lowercased, one space
+    between words; "" when there is nothing to read."""
     import cv2
     if frame is None or getattr(frame, "size", 0) == 0:
-        return False
+        return ""
     h, w = frame.shape[:2]
     sx, sy = w / 1920.0, h / 1080.0
     x0, y0, x1, y1 = box
     crop = frame[int(y0 * sy):int(y1 * sy), int(x0 * sx):int(x1 * sx), :3]
     if crop.size == 0:
-        return False
+        return ""
     grey = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     grey = cv2.resize(grey, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
     ok, png = cv2.imencode(".png", grey)
     if not ok:
-        return False
+        return ""
     try:
         out = run(["tesseract", "stdin", "stdout", "-l", "afr", "--psm", "6"],
                   input=png.tobytes(), capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
-        return False
+        return ""
     text = out.stdout.decode("utf-8", "replace") if isinstance(out.stdout, bytes) \
         else str(out.stdout)
-    low = " ".join(text.lower().split())
-    return all(word in low for word in words)
+    return " ".join(text.lower().split())
 
 
 CAPTURE_TRIES = 4
@@ -685,6 +715,11 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
                 reason = SOBER_FIRST_LAUNCH
         except Exception as exc:
             say(f"could not look for Sober's welcome window ({exc})")
+        try:
+            if frame is not None and follow_left_waiting(frame):
+                reason = f"{FOLLOW_LEFT}. Start again once they are back in Bee Swarm"
+        except Exception as exc:
+            say(f"could not look for the followed-user box ({exc})")
         # AND ITS SCREEN IS KEPT like a failed join's (ROADMAP A7): 25 Oct
         # 21:42-21:48 (run-1208/1209) two starts ended "stuck on loading"
         # with Sober's own window up and nothing saved to say what it showed.
@@ -729,22 +764,48 @@ def _bring_up(private: bool, width: int, height: int, root: Path | None,
     time.sleep(1)
 
     there = False
+    friend_left = False
     if server is not None:
         say(f"joining the server this account was last in (server "
             f"{server.digest}) by its link")
+        # A FOLLOW JOIN ENDS EARLY ON ROBLOX'S "Followed user has left" BOX
+        # (FOLLOW_LEFT, ROADMAP CA6), looked for at most every
+        # FOLLOW_LEFT_RECHECK_S; what follows is what any failed link does.
+        following = isinstance(server, lastserver.FollowUser)
+        looked = [0.0]
+
+        def gone() -> bool:
+            nonlocal friend_left
+            if not following or time.monotonic() - looked[0] < FOLLOW_LEFT_RECHECK_S:
+                return False
+            looked[0] = time.monotonic()
+            try:
+                friend_left = follow_left_waiting(ui.frame())
+            except Exception:
+                friend_left = False
+            return friend_left
+
         state = ui.wait_for(ss.Screen.IN_GAME, timeout=link_only_s or LINK_TIMEOUT,
-                            give_up=crashed)
+                            give_up=lambda: crashed() or gone())
         if crashed():                    # Sober's fault, not that server's
             return stuck(f"Sober crashed: {crashed()}")
         there = state is ss.Screen.IN_GAME
+        friend_left = friend_left and not there
         lastserver.note_result(server, there)
-        say(f"in the server this account was last in (server {server.digest})"
-            if there else
-            f"the link to server {server.digest} did not reach the world "
-            f"(on {state.value}) — the usual join instead, and that server is "
-            f"not tried again")
+        if friend_left:
+            say(f"{FOLLOW_LEFT}" + (" — stopping" if current.WINDOWS or link_only_s
+                                    else " — the usual join instead"))
+        else:
+            say(f"in the server this account was last in (server {server.digest})"
+                if there else
+                f"the link to server {server.digest} did not reach the world "
+                f"(on {state.value}) — the usual join instead, and that server is "
+                f"not tried again")
     if there:
         pass
+    elif friend_left and (current.WINDOWS or link_only_s):
+        # the same stop as a failed link below, said as what it is
+        return stuck(f"{FOLLOW_LEFT}. Start again once they are back in Bee Swarm")
     elif link_only_s and server is not None:
         # THIS SERVER OR NOTHING (the night finder's look, brain/hop.find_night).
         # SEEN live 2026-12-11: a link sat on Roblox's own loading screen

@@ -406,7 +406,16 @@ def hud_present(frame: np.ndarray,
     if len(glyphs) < MIN_POLLEN_GLYPHS:
         return False
     median_h = float(np.median([g.h for g in glyphs]))
-    median_w = float(np.median([g.w for g in glyphs]))
+    # THE DIGITS' WIDTH, FROM GLYPHS OF DIGIT HEIGHT ONLY. MEASURED 16 Dec on
+    # alt-20261216-no-hud-7digit-bag.png: Pollen "531/1,204,358 (+1,032/sec)"
+    # segments to 24 glyphs, and the rate's small glyphs (w 5-7, h 7-9) and
+    # the commas (w 4, h 6) pulled the median width to 6 though the digits
+    # are 8 (h 12). The slash (w 6, h 17) is tall enough (17 > 12 x 1.2) but
+    # 6 is not under 0.8 x 6 = 4.8, so the run said "no HUD" 34 times with
+    # both pills in plain view. Over the 12 glyphs within 1 px of the median
+    # height the width is 8: 6 <= 6.4.
+    digit_like = [g.w for g in glyphs if abs(g.h - median_h) <= 1] or [g.w for g in glyphs]
+    median_w = float(np.median(digit_like))
     # AT THE SMALLEST FONT THE SLASH IS EXACTLY 0.8 OF A DIGIT. MEASURED
     # 2026-12-15 on Windows (run 21, "1,069,197/12,440,610", 16 glyphs): the
     # slash 4 px wide and 13 tall, the digits 5 wide and 9 tall -- 4 is not

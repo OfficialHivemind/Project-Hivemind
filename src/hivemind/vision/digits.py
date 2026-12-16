@@ -61,8 +61,31 @@ FILL_HUE_LOW, FILL_HUE_HIGH = 35, 85
 FILL_SAT_MIN = 100
 
 
-def binarise(roi: np.ndarray, thresh: int = 170) -> np.ndarray:
-    """Bright pixels, minus the coloured progress fill behind the digits."""
+# TEXT UNDER A RED BANNER. MEASURED 16 Dec on
+# alt-20261216-honey-misread-59738137.png: Roblox's translucent red
+# "...has Disabled Trade Requests" notice hangs over the top 3 rows (of 15) of
+# the last five glyphs, "8,137". Under it the gold digits fall to grey 102-124
+# (R 190-219, G 65-97, H 3-9, S 161-234), under the 170 threshold, so those
+# glyphs arrived 12 px tall: the 8 scored 0.49 ("?"), the 3 read as a "5" at
+# 0.576 -- a WRONG digit over min_score -- and Honey read "59,73?,15?7...".
+# The banner's own red over the dark pill is grey 59-94 and its dark-outline
+# pixels 66-82, so inside strongly red pixels the cut drops to TINT_THRESH.
+# The read is right for any cut from 90 to 116; 103 sits in the middle.
+# ONLY AS A SECOND LOOK (`read`), never the first: the Pollen bar's RED fill,
+# when the bag is nearly full, is the same colour -- MEASURED on
+# red_flowers_not_a_panel.png, 3,283 fill px at R 151-231, G 60-102, grey
+# 104-130 -- and with this rule always on it ate a comma in 2 pollen reads
+# that were right ("998,437/..." read "998437/...", and haste_x7_bag_over's
+# ".../8,727,469" read ".../8,727469") and lowered the score of 2 more.
+TINT_HUE_MAX, TINT_HUE_WRAP = 10, 170   # OpenCV hue: red is 0-10 and 170-180
+TINT_SAT_MIN = 150
+TINT_THRESH = 103
+
+
+def binarise(roi: np.ndarray, thresh: int = 170, tint: bool = False) -> np.ndarray:
+    """Bright pixels, minus the coloured progress fill behind the digits.
+
+    `tint=True` also keeps text seen through a red overlay (TINT_THRESH)."""
     if roi.ndim != 3:
         return cv2.threshold(roi, thresh, 255, cv2.THRESH_BINARY)[1]
     bgr = roi[:, :, :3]
@@ -77,6 +100,9 @@ def binarise(roi: np.ndarray, thresh: int = 170) -> np.ndarray:
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     hue, sat = hsv[:, :, 0], hsv[:, :, 1]
     bright = grey > thresh
+    if tint:
+        red = ((hue <= TINT_HUE_MAX) | (hue >= TINT_HUE_WRAP)) & (sat >= TINT_SAT_MIN)
+        bright |= red & (grey > TINT_THRESH)
     fill = ((hue >= FILL_HUE_LOW) & (hue < FILL_HUE_HIGH)
             & (sat >= FILL_SAT_MIN))
     return ((bright & ~fill).astype(np.uint8)) * 255
@@ -98,13 +124,13 @@ SPLIT_RATIO = 1.6
 
 
 def segment(roi: np.ndarray, thresh: int = 170,
-            lost_commas: bool = True) -> list[Glyph]:
+            lost_commas: bool = True, tint: bool = False) -> list[Glyph]:
     """Split a HUD region into individual glyphs, left to right.
 
     `lost_commas=False` leaves out the commas the size filter dropped
     (`_lost_commas`): `screenstate.hud_present` measures glyph heights and
-    was tuned on segmentation without them."""
-    mask = binarise(roi, thresh)
+    was tuned on segmentation without them. `tint` goes to `binarise`."""
+    mask = binarise(roi, thresh, tint)
     n, _lbl, stats, _c = cv2.connectedComponentsWithStats(mask, 8)
     kept: list[tuple[int, int, int, int]] = []
     small: list[tuple[int, int, int, int]] = []
@@ -326,9 +352,25 @@ class TemplateSet:
 def read(roi: np.ndarray, templates: TemplateSet, min_score: float = 0.55,
          thresh: int = 170) -> tuple[str, float]:
     """Read a HUD region. Returns (text, lowest glyph confidence)."""
-    glyphs = segment(roi, thresh)
+    text, worst = _read(roi, templates, min_score, thresh, tint=False)
+    if "?" not in text:
+        return text, worst
+    # A SECOND LOOK THROUGH RED (TINT_THRESH), taken only when every glyph of
+    # it is sure. MEASURED 16 Dec on alt-20261216-honey-misread-59738137.png:
+    # first look "59,73?,157" at 0.49, second look "59,738,137" at 0.72 (the
+    # leading 5; the four digits under the banner 0.92-0.98). Over the 229
+    # test frames, honey and pollen, no other read changes to a number; a read
+    # that fails on both looks keeps the first look's answer.
+    tinted = _read(roi, templates, min_score, thresh, tint=True)
+    return tinted if tinted[0] and "?" not in tinted[0] else (text, worst)
+
+
+def _read(roi: np.ndarray, templates: TemplateSet, min_score: float,
+          thresh: int, tint: bool) -> tuple[str, float]:
+    glyphs = segment(roi, thresh, tint=tint)
     if not glyphs:
         return "", 0.0
+    glyphs = same_line(glyphs)
     # Drop the rate suffix the HUD appends once the figure is moving. See
     # VALUE_GAP: the value's own glyphs sit 0-3 px apart and the suffix starts
     # 13-27 px later, so this is a geometric cut and not a guess about text.
@@ -397,6 +439,26 @@ def _comma_shaped(glyphs: list["Glyph"]) -> set[int]:
 # Splitting on the gap cannot do that -- an unreadable comma stays inside the
 # run, so the reading fails as unreadable instead of shrinking.
 VALUE_GAP = 8          # internal gaps reach 3; the suffix gap starts at 13
+
+
+# ONLY GLYPHS ON THE VALUE'S OWN LINE. MEASURED 16 Dec on
+# alt-20261216-honey-misread-59738137.png: the white text of the red
+# "...has Disabled Trade Requests" banner pokes into the region's top rows
+# (boxes at y 0, 8-9 px tall, the digits at y 11-26) and starts 1 px after
+# the last digit, under VALUE_GAP, so `leading_run` kept nine of its letters
+# and Honey read "59,738,137????????". A glyph that shares no row with the
+# value's first glyph is not part of that number, so it is dropped -- not cut
+# at, because a stray box sorted between two digits would then shorten the
+# number. Commas and slashes overlap the digits' rows and stay.
+def same_line(glyphs: list["Glyph"]) -> list["Glyph"]:
+    """The glyphs sharing at least one row with the tallest one (a digit or
+    the slash: overlay text is smaller, so a banner letter left of the number
+    can never become the line and drop the digits)."""
+    if not glyphs:
+        return []
+    ref = max(glyphs, key=lambda g: g.h)
+    top, bottom = ref.y, ref.y + ref.h
+    return [g for g in glyphs if g.y < bottom and g.y + g.h > top]
 
 
 def leading_run(glyphs: list["Glyph"], gap: int | None = None) -> list["Glyph"]:
